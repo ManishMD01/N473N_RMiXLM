@@ -290,11 +290,14 @@ install_python_deps() {
 
     source "$VENV_DIR/bin/activate"
 
+    # AudioCraft 1.3 pins PyAV 11 and PyTorch 2.1, which conflict with this
+    # project's newer PyTorch stack and require unavailable FFmpeg headers.
+    pip install --only-binary=av 'av>=12.0.0,<13.0.0'
+
     # Core requirements
     pip install -r "${PROJECT_DIR}/requirements.txt"
 
-    # Install audiocraft from GitHub if not on PyPI with latest fixes
-    # pip install git+https://github.com/facebookresearch/audiocraft.git
+    pip install --no-deps 'audiocraft==1.3.0'
 
     log_success "Python dependencies installed"
 }

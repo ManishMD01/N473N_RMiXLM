@@ -39,6 +39,7 @@ Output Remix (.wav/.mp3)  ◄──  Loudness Normalization  ◄──  Crossfad
 ```bash
 cd vocal_to_remix
 pip install -r requirements.txt
+pip install --no-deps audiocraft==1.3.0
 ```
 
 ### Verify Installation

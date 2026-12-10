@@ -52,6 +52,7 @@ COPY --chown=appuser:appuser requirements.txt .
 
 # Install Python dependencies
 RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir --no-deps audiocraft==1.3.0
 
 # Copy source code
 COPY --chown=appuser:appuser . .
@@ -76,6 +77,7 @@ RUN pip install --no-cache-dir --upgrade pip setuptools wheel
 
 COPY --chown=appuser:appuser requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir --no-deps audiocraft==1.3.0
 
 COPY --chown=appuser:appuser src/ ./src/
 COPY --chown=appuser:appuser configs/ ./configs/
@@ -104,6 +106,7 @@ RUN pip install --no-cache-dir --upgrade pip setuptools wheel
 
 COPY --chown=appuser:appuser requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir --no-deps audiocraft==1.3.0
 
 COPY --chown=appuser:appuser src/4_inference.py ./src/
 COPY --chown=appuser:appuser src/2_dataset_loader.py ./src/
@@ -130,6 +133,7 @@ RUN pip install --no-cache-dir --upgrade pip setuptools wheel
 
 COPY --chown=appuser:appuser requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt fastapi uvicorn python-multipart
+RUN pip install --no-cache-dir --no-deps audiocraft==1.3.0
 
 COPY --chown=appuser:appuser src/ ./src/
 COPY --chown=appuser:appuser configs/ ./configs/
