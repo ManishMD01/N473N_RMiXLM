@@ -37,6 +37,8 @@ def detect_os():
                 content = f.read().lower()
                 if "ubuntu" in content or "debian" in content:
                     return "ubuntu"
+                elif "oracle" in content:
+                    return "ol"
                 elif "fedora" in content or "rhel" in content:
                     return "fedora"
                 elif "arch" in content:
@@ -64,12 +66,22 @@ def install_system_deps(os_type, skip_system):
 
     print(f"[INFO] Installing system dependencies for {os_type}...")
 
+    linux_distros = ["ubuntu", "debian", "ol", "fedora", "arch"]
+    if os_type in linux_distros and os.name == "posix" and os.geteuid() != 0:
+        if not check_command("sudo"):
+            print("[WARN] sudo is unavailable and this shell is not root; skipping system packages.")
+            print("[WARN] Install ffmpeg, libsndfile, sox, git, and build tools as an administrator if needed.")
+            return
+        privilege = "sudo "
+    else:
+        privilege = ""
+
     if os_type in ["ubuntu", "debian"]:
-        run_cmd("apt-get update && apt-get install -y ffmpeg libsndfile1 libsox-dev git curl wget build-essential python3-venv python3-dev")
-    elif os_type == "fedora":
-        run_cmd("dnf install -y ffmpeg libsndfile sox-devel git curl wget gcc gcc-c++ make python3-venv python3-devel")
+        run_cmd(f"{privilege}apt-get update && {privilege}apt-get install -y ffmpeg libsndfile1 libsox-dev git curl wget build-essential python3-venv python3-dev")
+    elif os_type in ["ol", "fedora"]:
+        run_cmd(f"{privilege}dnf install -y ffmpeg libsndfile sox-devel git curl wget gcc gcc-c++ make python3-venv python3-devel")
     elif os_type == "arch":
-        run_cmd("pacman -S --needed --noconfirm ffmpeg libsndfile sox git curl wget base-devel python-virtualenv")
+        run_cmd(f"{privilege}pacman -S --needed --noconfirm ffmpeg libsndfile sox git curl wget base-devel python-virtualenv")
     elif os_type == "macos":
         if not check_command("brew"):
             raise RuntimeError("Homebrew not found. Install from https://brew.sh")
