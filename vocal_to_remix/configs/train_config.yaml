@@ -1,0 +1,60 @@
+# Vocal-to-Remix Training Configuration
+# Target sample rate for MusicGen (native 32kHz)
+sample_rate: 32000
+
+# Audio chunk duration in seconds (MusicGen max context)
+chunk_duration: 30.0
+
+# Minimum chunk duration to keep (seconds)
+min_chunk_duration: 10.0
+
+# RMS energy threshold for silence detection (0.0-1.0)
+silence_threshold: 0.01
+
+# Training hyperparameters
+batch_size: 2
+gradient_accumulation_steps: 4
+learning_rate: 1e-4
+weight_decay: 0.01
+num_epochs: 10
+warmup_steps: 500
+max_grad_norm: 1.0
+
+# Mixed precision training
+mixed_precision: "bf16"  # "fp16", "bf16", or "no"
+
+# Model configuration
+model_name: "facebook/musicgen-melody"
+use_lora: true
+lora_rank: 16
+lora_alpha: 32
+lora_dropout: 0.1
+lora_target_modules: ["q_proj", "v_proj", "k_proj", "out_proj"]
+
+# Checkpointing
+save_every_n_epochs: 1
+checkpoint_dir: "checkpoints"
+max_checkpoints: 3
+
+# Data paths
+raw_data_dir: "data/raw_remixes"
+processed_data_dir: "data/processed"
+train_manifest: "data/processed/train.jsonl"
+val_manifest: "data/processed/val.jsonl"
+val_split_ratio: 0.1
+
+# Dataloader
+num_workers: 4
+pin_memory: true
+prefetch_factor: 2
+
+# Logging
+log_interval: 10
+use_wandb: false
+wandb_project: "vocal-to-remix"
+
+# Inference
+inference_chunk_duration: 30.0
+inference_overlap: 5.0  # seconds of crossfade overlap for long inputs
+target_lufs: -14.0  # loudness normalization target
+peak_normalize: true
