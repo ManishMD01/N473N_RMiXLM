@@ -28,6 +28,7 @@ SKIP_SYSTEM=false
 MODEL_PATH=""
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 VENV_DIR="${PROJECT_DIR}/venv"
+PYTHON_BIN="${PYTHON_BIN:-python3}"
 
 # =============================================================================
 # Helper Functions
@@ -173,8 +174,20 @@ setup_python_env() {
     log_info "Setting up Python virtual environment..."
 
     # Check Python version
-    PYTHON_VERSION=$(python3 --version 2>&1 | cut -d' ' -f2)
+    if ! check_command "$PYTHON_BIN"; then
+        log_error "Python interpreter not found: $PYTHON_BIN"
+        return 1
+    fi
+
+    PYTHON_VERSION=$("$PYTHON_BIN" --version 2>&1 | cut -d' ' -f2)
     log_info "Python version: $PYTHON_VERSION"
+
+    PYTHON_MAJOR=$(echo "$PYTHON_VERSION" | cut -d. -f1)
+    PYTHON_MINOR=$(echo "$PYTHON_VERSION" | cut -d. -f2)
+    if [[ $PYTHON_MAJOR -lt 3 || ( $PYTHON_MAJOR -eq 3 && $PYTHON_MINOR -lt 10 ) ]]; then
+        log_error "Python 3.10 or newer is required (found $PYTHON_VERSION). Install a supported Python and rerun setup.sh."
+        return 1
+    fi
 
     # Create venv
     if [[ -d "$VENV_DIR" ]]; then
@@ -189,7 +202,7 @@ setup_python_env() {
         fi
     fi
 
-    python3 -m venv "$VENV_DIR"
+    "$PYTHON_BIN" -m venv "$VENV_DIR"
     source "$VENV_DIR/bin/activate"
 
     # Upgrade pip
