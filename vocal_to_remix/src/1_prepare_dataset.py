@@ -21,6 +21,7 @@ from dataclasses import dataclass, asdict
 
 import torch
 import torchaudio
+import soundfile as sf
 import numpy as np
 from tqdm import tqdm
 import librosa
@@ -49,7 +50,8 @@ class AudioProcessor:
     
     def load_audio(self, path: str) -> Tuple[torch.Tensor, int]:
         """Load audio file and return waveform tensor and sample rate."""
-        waveform, sr = torchaudio.load(path)
+        audio, sr = sf.read(path, dtype="float32", always_2d=True)
+        waveform = torch.from_numpy(audio.T.copy())
         return waveform, sr
     
     def resample(self, waveform: torch.Tensor, orig_sr: int) -> torch.Tensor:
@@ -104,7 +106,8 @@ class AudioProcessor:
     
     def save_chunk(self, waveform: torch.Tensor, path: Path):
         """Save audio chunk to file."""
-        torchaudio.save(str(path), waveform, self.target_sr)
+        audio = waveform.detach().cpu().numpy().T
+        sf.write(str(path), audio, self.target_sr, format="WAV", subtype="PCM_16")
 
 
 class DemucsSeparator:
@@ -264,6 +267,12 @@ def prepare_dataset(config_path: str):
         except Exception as e:
             print(f"Error processing {audio_file.name}: {e}")
             continue
+
+    if not all_pairs:
+        raise RuntimeError(
+            "No training pairs were created. Check the per-track errors above and "
+            "ensure FFmpeg is available for MP3 input."
+        )
     
     train_manifest = Path(config['train_manifest'])
     val_manifest = Path(config['val_manifest'])

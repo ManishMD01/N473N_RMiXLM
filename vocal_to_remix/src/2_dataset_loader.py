@@ -14,6 +14,7 @@ from dataclasses import dataclass
 
 import torch
 import torchaudio
+import soundfile as sf
 from torch.utils.data import Dataset, DataLoader
 import numpy as np
 from tqdm import tqdm
@@ -84,7 +85,8 @@ class VocalRemixDataset(Dataset):
     
     def _load_audio(self, path: Union[str, Path]) -> torch.Tensor:
         """Load and preprocess audio file."""
-        waveform, sr = torchaudio.load(str(path))
+        audio, sr = sf.read(str(path), dtype="float32", always_2d=True)
+        waveform = torch.from_numpy(audio.T.copy())
         
         if sr != self.sample_rate:
             resampler = torchaudio.transforms.Resample(sr, self.sample_rate)
