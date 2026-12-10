@@ -297,7 +297,7 @@ install_python_deps() {
     # Core requirements
     pip install -r "${PROJECT_DIR}/requirements.txt"
 
-    pip install --no-deps 'audiocraft==1.3.0'
+    pip install --no-deps 'xformers==0.0.36' 'audiocraft==1.3.0'
 
     log_success "Python dependencies installed"
 }

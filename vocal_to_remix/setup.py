@@ -190,7 +190,7 @@ def install_requirements(pip):
     run_cmd([pip, "install", "--upgrade", "pip", "setuptools", "wheel"])
     run_cmd([pip, "install", "--only-binary=av", "av>=12.0.0,<13.0.0"])
     run_cmd([pip, "install", "-r", str(REQUIREMENTS_FILE)])
-    run_cmd([pip, "install", "--no-deps", "audiocraft==1.3.0"])
+    run_cmd([pip, "install", "--no-deps", "xformers==0.0.36", "audiocraft==1.3.0"])
 
 
 def setup_checkpoints(model_path):
