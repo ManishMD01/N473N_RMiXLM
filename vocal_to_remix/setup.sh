@@ -28,6 +28,7 @@ SKIP_SYSTEM=false
 MODEL_PATH=""
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 VENV_DIR="${PROJECT_DIR}/venv"
+PYTHON_BIN_OVERRIDE="${PYTHON_BIN:-}"
 PYTHON_BIN="${PYTHON_BIN:-python3}"
 
 # =============================================================================
@@ -105,7 +106,7 @@ install_system_deps() {
                 python3-venv \
                 python3-dev
             ;;
-        fedora|rhel|centos|rocky|almalinux)
+        ol|fedora|rhel|centos|rocky|almalinux)
             sudo dnf install -y \
                 ffmpeg \
                 libsndfile \
@@ -185,8 +186,27 @@ setup_python_env() {
     PYTHON_MAJOR=$(echo "$PYTHON_VERSION" | cut -d. -f1)
     PYTHON_MINOR=$(echo "$PYTHON_VERSION" | cut -d. -f2)
     if [[ $PYTHON_MAJOR -lt 3 || ( $PYTHON_MAJOR -eq 3 && $PYTHON_MINOR -lt 10 ) ]]; then
-        log_error "Python 3.10 or newer is required (found $PYTHON_VERSION). Install a supported Python and rerun setup.sh."
-        return 1
+        if [[ -z "$PYTHON_BIN_OVERRIDE" ]]; then
+            for candidate in python3.12 python3.11 python3.10; do
+                if check_command "$candidate"; then
+                    candidate_version=$("$candidate" --version 2>&1 | cut -d' ' -f2)
+                    candidate_minor=$(echo "$candidate_version" | cut -d. -f2)
+                    if [[ "$candidate_version" == 3.* && $candidate_minor -ge 10 ]]; then
+                        PYTHON_BIN="$candidate"
+                        PYTHON_VERSION="$candidate_version"
+                        log_info "Using supported interpreter: $PYTHON_BIN ($PYTHON_VERSION)"
+                        break
+                    fi
+                fi
+            done
+        fi
+
+        PYTHON_MAJOR=$(echo "$PYTHON_VERSION" | cut -d. -f1)
+        PYTHON_MINOR=$(echo "$PYTHON_VERSION" | cut -d. -f2)
+        if [[ $PYTHON_MAJOR -lt 3 || ( $PYTHON_MAJOR -eq 3 && $PYTHON_MINOR -lt 10 ) ]]; then
+            log_error "Python 3.10 or newer is required (found $PYTHON_VERSION). Install a supported Python or set PYTHON_BIN, then rerun setup.sh."
+            return 1
+        fi
     fi
 
     # Create venv
