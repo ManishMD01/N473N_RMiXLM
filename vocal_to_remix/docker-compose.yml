@@ -1,0 +1,94 @@
+version: '3.8'
+
+services:
+  # Development environment with GPU access
+  dev:
+    build:
+      context: .
+      target: development
+    runtime: nvidia
+    environment:
+      - NVIDIA_VISIBLE_DEVICES=all
+      - CUDA_VISIBLE_DEVICES=0
+    volumes:
+      - ./data:/app/data
+      - ./checkpoints:/app/checkpoints
+      - ./src:/app/src
+      - ./configs:/app/configs
+    working_dir: /app
+    stdin_open: true
+    tty: true
+    command: bash
+
+  # Training service
+  train:
+    build:
+      context: .
+      target: training
+    runtime: nvidia
+    environment:
+      - NVIDIA_VISIBLE_DEVICES=all
+      - CUDA_VISIBLE_DEVICES=0
+      - WANDB_API_KEY=${WANDB_API_KEY:-}
+    volumes:
+      - ./data:/app/data
+      - ./checkpoints:/app/checkpoints
+      - ./configs:/app/configs
+    working_dir: /app
+    # Override command to train
+    # command: python src/3_train.py --config configs/train_config.yaml
+
+  # Inference service
+  infer:
+    build:
+      context: .
+      target: inference
+    runtime: nvidia
+    environment:
+      - NVIDIA_VISIBLE_DEVICES=all
+      - CUDA_VISIBLE_DEVICES=0
+    volumes:
+      - ./data:/app/data
+      - ./checkpoints:/app/checkpoints
+      - ./output:/app/output
+    working_dir: /app
+    # Example: generate remix
+    # command: python src/4_inference.py --vocal_path /app/data/raw_remixes/vocal.wav --prompt "house 128bpm" --output_path /app/output/remix.wav
+
+  # Jupyter Lab for experimentation
+  jupyter:
+    build:
+      context: .
+      target: development
+    runtime: nvidia
+    environment:
+      - NVIDIA_VISIBLE_DEVICES=all
+      - CUDA_VISIBLE_DEVICES=0
+    volumes:
+      - ./data:/app/data
+      - ./checkpoints:/app/checkpoints
+      - ./src:/app/src
+      - ./configs:/app/configs
+      - ./notebooks:/app/notebooks
+    working_dir: /app
+    ports:
+      - "8888:8888"
+    command: jupyter lab --ip=0.0.0.0 --port=8888 --no-browser --allow-root --NotebookApp.token=''
+
+  # TensorBoard for monitoring
+  tensorboard:
+    build:
+      context: .
+      target: development
+    volumes:
+      - ./checkpoints:/app/checkpoints
+      - ./runs:/app/runs
+    working_dir: /app
+    ports:
+      - "6006:6006"
+    command: tensorboard --logdir=/app/runs --host=0.0.0.0 --port=6006
+
+volumes:
+  checkpoints:
+  data:
+  output:
