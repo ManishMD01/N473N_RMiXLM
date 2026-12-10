@@ -48,6 +48,14 @@ check_command() {
     command -v "$1" >/dev/null 2>&1
 }
 
+run_privileged() {
+    if [[ $EUID -eq 0 ]]; then
+        "$@"
+    else
+        sudo "$@"
+    fi
+}
+
 # =============================================================================
 # Parse Arguments
 # =============================================================================
@@ -93,9 +101,18 @@ install_system_deps() {
     log_info "Installing system dependencies..."
 
     case $OS in
+        ubuntu|debian|pop|linuxmint|ol|fedora|rhel|centos|rocky|almalinux|arch|manjaro)
+            if [[ $EUID -ne 0 ]] && ! check_command sudo; then
+                log_warn "sudo is unavailable and this shell is not root; skipping system packages. Install ffmpeg, libsndfile, sox, git, and build tools as an administrator."
+                return
+            fi
+            ;;
+    esac
+
+    case $OS in
         ubuntu|debian|pop|linuxmint)
-            sudo apt-get update
-            sudo apt-get install -y \
+            run_privileged apt-get update
+            run_privileged apt-get install -y \
                 ffmpeg \
                 libsndfile1 \
                 libsox-dev \
@@ -107,7 +124,7 @@ install_system_deps() {
                 python3-dev
             ;;
         ol|fedora|rhel|centos|rocky|almalinux)
-            sudo dnf install -y \
+            run_privileged dnf install -y \
                 ffmpeg \
                 libsndfile \
                 sox-devel \
@@ -121,7 +138,7 @@ install_system_deps() {
                 python3-devel
             ;;
         arch|manjaro)
-            sudo pacman -S --needed --noconfirm \
+            run_privileged pacman -S --needed --noconfirm \
                 ffmpeg \
                 libsndfile \
                 sox \
