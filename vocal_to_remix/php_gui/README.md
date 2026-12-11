@@ -23,7 +23,11 @@ Jobs, inputs, logs and outputs are stored in `../outputs/jobs/<job_id>/`
 ## Run (development, PHP built-in server)
 
 ```bash
-# One-time: cd vocal_to_remix && ./setup.sh && source activate.sh
+# GUI-only setup (installs/checks PHP 8+, lints this GUI, creates outputs/;
+# does NOT install the LLM stack - that is ./setup.sh in the project root):
+./setup_gui.sh
+
+# One-time core install (for actual generation): cd vocal_to_remix && ./setup.sh && source activate.sh
 # From the project root (the folder containing php_gui/):
 php -S 127.0.0.1:8080 -t .
 # Open http://127.0.0.1:8080/php_gui/

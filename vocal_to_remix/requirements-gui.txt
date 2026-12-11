@@ -1,0 +1,5 @@
+# Optional GUI dependencies - ONLY needed for the Gradio GUI (src/5_gui.py).
+# The recommended PHP GUI (php_gui/) needs no pip packages at all.
+# Installed on demand by:  ./setup_gui.sh --install-gradio
+# (or together with the core install: ./setup.sh --with-gui)
+gradio>=4.44.0,<6.0.0

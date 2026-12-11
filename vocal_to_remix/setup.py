@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """
-Vocal-to-Remix: Cross-platform Python Setup Script
+Vocal-to-Remix: Cross-platform Python Setup Script (core LLM only)
 Alternative to setup.sh for Windows or systems without bash.
+Installs the model stack only; GUI deps are separate - use
+setup_gui.sh (--install-gradio) when wanted, or --with-gui here.
 """
 
 import argparse
@@ -16,6 +18,7 @@ from pathlib import Path
 PROJECT_DIR = Path(__file__).parent.absolute()
 VENV_DIR = PROJECT_DIR / "venv"
 REQUIREMENTS_FILE = PROJECT_DIR / "requirements.txt"
+GUI_REQUIREMENTS_FILE = PROJECT_DIR / "requirements-gui.txt"
 
 
 def run_cmd(cmd, check=True, capture=False):
@@ -37,11 +40,8 @@ def detect_os():
                 content = f.read().lower()
                 if "ubuntu" in content or "debian" in content:
                     return "ubuntu"
-<<<<<<< ours
                 elif "oracle" in content:
                     return "ol"
-=======
->>>>>>> theirs
                 elif "fedora" in content or "rhel" in content:
                     return "fedora"
                 elif "arch" in content:
@@ -69,7 +69,6 @@ def install_system_deps(os_type, skip_system):
 
     print(f"[INFO] Installing system dependencies for {os_type}...")
 
-<<<<<<< ours
     linux_distros = ["ubuntu", "debian", "ol", "fedora", "arch"]
     if os_type in linux_distros and os.name == "posix" and os.geteuid() != 0:
         if not check_command("sudo"):
@@ -86,14 +85,6 @@ def install_system_deps(os_type, skip_system):
         run_cmd(f"{privilege}dnf install -y ffmpeg libsndfile sox-devel git curl wget gcc gcc-c++ make python3-venv python3-devel")
     elif os_type == "arch":
         run_cmd(f"{privilege}pacman -S --needed --noconfirm ffmpeg libsndfile sox git curl wget base-devel python-virtualenv")
-=======
-    if os_type in ["ubuntu", "debian"]:
-        run_cmd("apt-get update && apt-get install -y ffmpeg libsndfile1 libsox-dev git curl wget build-essential python3-venv python3-dev")
-    elif os_type == "fedora":
-        run_cmd("dnf install -y ffmpeg libsndfile sox-devel git curl wget gcc gcc-c++ make python3-venv python3-devel")
-    elif os_type == "arch":
-        run_cmd("pacman -S --needed --noconfirm ffmpeg libsndfile sox git curl wget base-devel python-virtualenv")
->>>>>>> theirs
     elif os_type == "macos":
         if not check_command("brew"):
             raise RuntimeError("Homebrew not found. Install from https://brew.sh")
@@ -200,13 +191,9 @@ def install_requirements(pip):
     """Install Python requirements."""
     print("[INFO] Installing Python dependencies...")
     run_cmd([pip, "install", "--upgrade", "pip", "setuptools", "wheel"])
-<<<<<<< ours
     run_cmd([pip, "install", "--only-binary=av", "av>=12.0.0,<13.0.0"])
     run_cmd([pip, "install", "-r", str(REQUIREMENTS_FILE)])
     run_cmd([pip, "install", "--no-deps", "xformers==0.0.36", "audiocraft==1.3.0"])
-=======
-    run_cmd([pip, "install", "-r", str(REQUIREMENTS_FILE)])
->>>>>>> theirs
 
 
 def setup_checkpoints(model_path):
@@ -381,6 +368,11 @@ def print_summary(cuda_available, gpu_name, vram_mb):
     print("  5. Generate remix:")
     print("     python src/4_inference.py --vocal_path vocal.wav --prompt \"energetic house, 128 bpm\" --output_path remix.wav")
     print()
+    print("GUI (optional, install only when wanted):")
+    print("  Not installed by this core setup - training/inference work without a GUI.")
+    print("  PHP GUI (recommended):  ./setup_gui.sh   then   php -S 127.0.0.1:8080 -t .   -> http://127.0.0.1:8080/php_gui/")
+    print("  Gradio GUI (optional):  ./setup_gui.sh --install-gradio   then   python src/5_gui.py")
+    print()
 
     if cuda_available:
         print("GPU Configuration Recommendations:")
@@ -406,6 +398,9 @@ def main():
     parser.add_argument("--skip-system", action="store_true", help="Skip system package installation")
     parser.add_argument("--model-path", type=str, help="Path to existing checkpoints to link")
     parser.add_argument("--recreate-venv", action="store_true", help="Recreate virtual environment")
+    parser.add_argument("--with-gui", action="store_true",
+                        help="Also install optional Gradio GUI deps (requirements-gui.txt); "
+                             "PHP GUI never needs pip packages (see setup_gui.sh)")
     args = parser.parse_args()
 
     print("=" * 70)
@@ -424,6 +419,11 @@ def main():
 
     install_pytorch(pip, cuda_available, cuda_version)
     install_requirements(pip)
+    if args.with_gui:
+        print("[INFO] Installing optional Gradio GUI dependencies (--with-gui)...")
+        run_cmd([pip, "install", "-r", str(GUI_REQUIREMENTS_FILE)])
+    else:
+        print("[INFO] Skipping GUI dependencies (core LLM only). Install a GUI anytime with setup_gui.sh")
     setup_checkpoints(args.model_path)
     setup_data_dirs()
     verify_installation(python)

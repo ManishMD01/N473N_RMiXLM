@@ -34,13 +34,32 @@ Output Remix (.wav/.mp3)  ◄──  Loudness Normalization  ◄──  Crossfad
 - CUDA 11.8+ (for GPU training)
 - FFmpeg (for MP3 support): `sudo apt install ffmpeg` / `brew install ffmpeg`
 
-### Install Dependencies
+### Install the LLM / core model only (no GUI)
+
+Two independent installers — the core setup never installs GUI
+dependencies, and GUI setup never installs the model stack. Train and
+use the CLI without any GUI; add a GUI only when you want one.
 
 ```bash
 cd vocal_to_remix
-pip install -r requirements.txt
-pip install --no-deps xformers==0.0.36 audiocraft==1.3.0
+./setup.sh                     # core LLM: venv + PyTorch/AudioCraft/Demucs (requirements.txt)
+# equivalently, manual install:
+# pip install -r requirements.txt
+# pip install --no-deps xformers==0.0.36 audiocraft==1.3.0
+source activate.sh
+python src/3_train.py --config configs/train_config.yaml   # train (no GUI needed)
 ```
+
+### Install a GUI only when wanted
+
+```bash
+./setup_gui.sh                 # PHP GUI: installs/checks PHP 8+ only, no pip packages
+./setup_gui.sh --install-gradio  # additionally: Gradio deps for src/5_gui.py (needs core venv)
+php -S 127.0.0.1:8080 -t .     # serve PHP GUI -> http://127.0.0.1:8080/php_gui/
+```
+
+(Or pass `--with-gui` to `setup.sh` to install the Gradio deps together
+with the core stack.)
 
 ### Verify Installation
 
@@ -66,7 +85,10 @@ vocal_to_remix/
 │   └── 5_gui.py                # Gradio GUI for testing the model
 ├── php_gui/                    # PHP GUI (recommended): index.php + api/
 ├── checkpoints/                # Model checkpoints (auto-created)
-├── requirements.txt
+├── requirements.txt            # Core LLM deps only
+├── requirements-gui.txt        # Optional Gradio GUI deps (install on demand)
+├── setup.sh / setup.py         # Core LLM installer (--with-gui optional)
+├── setup_gui.sh                # GUI-only installer (PHP + optional Gradio)
 └── README.md
 ```
 

@@ -26,4 +26,6 @@ sentencepiece>=0.1.99
 spacy>=3.6.1
 torchmetrics>=1.0.0
 transformers>=4.31.0,<5.0.0
-gradio>=4.44.0,<6.0.0
+# NOTE: GUI dependencies are intentionally NOT here.
+# The PHP GUI needs no pip packages; the optional Gradio GUI deps are in
+# requirements-gui.txt and installed only on demand (./setup_gui.sh).
