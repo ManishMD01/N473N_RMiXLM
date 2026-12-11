@@ -17,7 +17,10 @@ scipy>=1.13.0
 einops>=0.8.0
 omegaconf>=2.3.0
 hydra-core>=1.3.0
-pydantic>=2.7.0
+# Capped at <=2.12.3 to coexist with Gradio 5.x (pydantic<=2.12.3) when the
+# optional GUI is installed later; without the cap, core and GUI installs
+# would keep upgrading/downgrading pydantic against each other.
+pydantic>=2.7.0,<=2.12.3
 pyloudnorm>=0.1.0
 av>=12.0.0,<13.0.0
 encodec>=0.1.1
