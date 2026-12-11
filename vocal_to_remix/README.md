@@ -2,6 +2,8 @@
 
 An end-to-end Python machine learning pipeline that transforms isolated vocal tracks into full stereo remixes using a fine-tuned MusicGen Melody model.
 
+hd
+
 ## Architecture Overview
 
 ```
