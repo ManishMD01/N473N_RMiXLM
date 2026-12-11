@@ -64,6 +64,7 @@ vocal_to_remix/
 │   ├── 3_train.py              # Training loop with LoRA
 │   ├── 4_inference.py          # Generation CLI
 │   └── 5_gui.py                # Gradio GUI for testing the model
+├── php_gui/                    # PHP GUI (recommended): index.php + api/
 ├── checkpoints/                # Model checkpoints (auto-created)
 ├── requirements.txt
 └── README.md
@@ -115,7 +116,28 @@ python src/3_train.py --config configs/train_config.yaml --device cpu
 
 Training outputs checkpoints to `checkpoints/` every epoch.
 
-### 2b. Test the Model in the GUI
+### 2b. Test the Model in the GUI (PHP — recommended)
+
+A PHP frontend (`php_gui/`) uploads the vocal to the server and runs the
+Python inference CLI (`src/4_inference.py`) as a background job, polling
+for completion in the browser:
+
+```bash
+# From the project root (parent of vocal_to_remix/), after ./setup.sh + source activate.sh:
+php -S 127.0.0.1:8080 -t vocal_to_remix
+# → open http://127.0.0.1:8080/php_gui/
+```
+
+Upload a vocal → style preset/prompt → checkpoint (or base pretrained
+model) → **Generate remix** → play/download WAV/MP3. Jobs and logs live
+in `outputs/jobs/<id>/`. The Python binary is auto-detected
+(`$VOCAL_PY` env → `venv/bin/python` → `python3`; override in
+`php_gui/config.php`). For Apache/nginx+php-fpm, point the document root
+at the project root and allow PHP execution under `php_gui/` (details in
+`php_gui/README.md`).
+MP3 output additionally needs `ffmpeg` on the server.
+
+### 2c. Alternative: Gradio GUI
 
 ```bash
 python src/5_gui.py                       # http://127.0.0.1:7860
