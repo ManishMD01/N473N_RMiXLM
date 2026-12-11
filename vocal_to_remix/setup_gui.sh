@@ -166,8 +166,22 @@ install_gradio() {
         return
     fi
     log_info "Installing Gradio GUI dependencies into venv..."
+    # NOTE: pip may print "ERROR: dependency resolver ... audiocraft 1.3.0
+    # requires torch==2.1.0 ..." warnings here. Those are EXPECTED and
+    # harmless: audiocraft is installed --no-deps by setup.sh on purpose
+    # (its PyPI pins conflict with this stack). The import check below is
+    # what actually verifies a working install.
     "${VENV_DIR}/bin/pip" install -r "${PROJECT_DIR}/requirements-gui.txt"
-    log_success "Gradio installed. Run it with: source activate.sh && python src/5_gui.py"
+    if "${VENV_DIR}/bin/python" -c "import torch, audiocraft" 2>/dev/null; then
+        log_success "Core imports OK (torch, audiocraft)"
+    else
+        log_warn "Core import check failed (torch/audiocraft) - re-run ./setup.sh to repair the core venv."
+    fi
+    if "${VENV_DIR}/bin/python" -c "import gradio; print('gradio', gradio.__version__)" 2>/dev/null; then
+        log_success "Gradio installed. Run it with: source activate.sh && python src/5_gui.py"
+    else
+        log_warn "Gradio import check failed - see the pip output above."
+    fi
 }
 
 print_summary() {
