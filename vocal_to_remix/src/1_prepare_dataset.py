@@ -474,9 +474,15 @@ def prepare_dataset(config_path: str, archive: Optional[bool] = None,
             if key not in seen:
                 seen.add(key)
                 unique.append(pair)
-        with open(path, 'w') as f:
-            for pair in unique:
-                f.write(json.dumps(pair) + '\n')
+        tmp_path = path.with_name(f".tmp_{path.name}")
+        try:
+            with open(tmp_path, 'w') as f:
+                for pair in unique:
+                    f.write(json.dumps(pair) + '\n')
+            os.replace(tmp_path, path)
+        finally:
+            if tmp_path.exists():
+                tmp_path.unlink()
         return unique
 
     train_pairs = write_manifest(

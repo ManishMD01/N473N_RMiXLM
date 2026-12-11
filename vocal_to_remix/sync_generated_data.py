@@ -19,8 +19,9 @@ def git(repo_root: Path, *args: str, check: bool = True) -> subprocess.Completed
     result = subprocess.run(
         ["git", "-C", str(repo_root), *args],
         check=False,
-        capture_output=True,
-        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        universal_newlines=True,
     )
     if check and result.returncode:
         detail = result.stderr.strip() or result.stdout.strip()
@@ -28,7 +29,7 @@ def git(repo_root: Path, *args: str, check: bool = True) -> subprocess.Completed
     return result
 
 
-def check_startup(repo_root: Path) -> Tuple[str, str]:
+def check_startup(repo_root: Path, pathspec: str) -> Tuple[str, str]:
     branch = git(repo_root, "branch", "--show-current").stdout.strip()
     if not branch:
         raise RuntimeError("Run this script from a checked-out branch, not detached HEAD.")
@@ -39,11 +40,19 @@ def check_startup(repo_root: Path) -> Tuple[str, str]:
 
     counts = git(repo_root, "rev-list", "--left-right", "--count", f"{upstream}...HEAD").stdout.split()
     behind, ahead = (int(value) for value in counts)
-    if behind or ahead:
+    if behind:
         raise RuntimeError(
-            f"Local branch and {upstream} are not in sync (behind={behind}, ahead={ahead}). "
-            "Synchronize them before starting this script."
+            f"Local branch is {behind} commit(s) behind {upstream}. Synchronize it before starting this script."
         )
+    if ahead:
+        unpushed_paths = git(repo_root, "diff", "--name-only", f"{upstream}..HEAD").stdout.splitlines()
+        helper_path = Path(__file__).resolve().relative_to(repo_root).as_posix()
+        allowed_paths = {helper_path}
+        if any(path != pathspec and not path.startswith(pathspec + "/") for path in unpushed_paths if path not in allowed_paths):
+            raise RuntimeError(
+                f"Local branch has {ahead} unpushed commit(s) with unrelated changes. "
+                "Push or synchronize those changes before starting this script."
+            )
     return branch, git(repo_root, "rev-parse", "HEAD").stdout.strip()
 
 
@@ -116,7 +125,7 @@ def main() -> int:
     try:
         repo_root = Path(git(PROJECT_DIR, "rev-parse", "--show-toplevel").stdout.strip())
         pathspec = DATA_DIR.relative_to(repo_root).as_posix()
-        branch, expected_head = check_startup(repo_root)
+        branch, expected_head = check_startup(repo_root, pathspec)
         print(f"Watching {pathspec} on {branch}; interval: {args.interval:g}s", flush=True)
 
         pending_push = False
