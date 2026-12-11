@@ -2,4 +2,8 @@
 # The recommended PHP GUI (php_gui/) needs no pip packages at all.
 # Installed on demand by:  ./setup_gui.sh --install-gradio
 # (or together with the core install: ./setup.sh --with-gui)
-gradio>=4.44.0,<6.0.0
+gradio>=5.0.0,<6.0.0
+# Gradio 5.x requires pydantic<=2.12.3 (and pydantic v2); keep the shared
+# core range here too so GUI installs never downgrade/upgrade it against
+# the core setup (requirements.txt has the same cap).
+pydantic>=2.7.0,<=2.12.3
