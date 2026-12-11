@@ -55,13 +55,15 @@ vocal_to_remix/
 ├── configs/
 │   └── train_config.yaml       # All hyperparameters
 ├── data/
-│   ├── raw_remixes/            # PUT YOUR FULL REMIX FILES HERE
-│   └── processed/              # Generated training pairs (auto-created)
+│   ├── raw_remixes/            # PUT NEW FULL REMIX FILES HERE
+│   ├── processed_archive/      # Raw files moved here after processing (auto)
+│   └── processed/              # Generated .flac training pairs + train/val.jsonl
 ├── src/
 │   ├── 1_prepare_dataset.py    # Data preparation pipeline
 │   ├── 2_dataset_loader.py     # PyTorch Dataset & Collator
 │   ├── 3_train.py              # Training loop with LoRA
-│   └── 4_inference.py          # Generation CLI
+│   ├── 4_inference.py          # Generation CLI
+│   └── 5_gui.py                # Gradio GUI for testing the model
 ├── checkpoints/                # Model checkpoints (auto-created)
 ├── requirements.txt
 └── README.md
@@ -89,7 +91,14 @@ This will:
 - Separate vocals from instrumentals using Demucs
 - Resample everything to 32kHz
 - Slice into 30-second synchronized chunks
-- Generate `data/processed/train.jsonl` and `val.jsonl`
+- Save chunks as lossless **FLAC** (`.flac`, ~35–45% smaller than WAV,
+  fast read/write via soundfile; set `processed_format: "ogg"` in the
+  config only if you prefer much smaller lossy files)
+- Generate `data/processed/train.jsonl` and `val.jsonl` (incremental:
+  existing pairs/manifests are kept and appended to)
+- **Move each successfully processed raw file to
+  `data/processed_archive/`**, so re-running the script only processes
+  newly added files. Use `--no-archive` to keep raw files in place.
 
 ### 2. Train the Model
 
@@ -105,6 +114,19 @@ python src/3_train.py --config configs/train_config.yaml --device cpu
 ```
 
 Training outputs checkpoints to `checkpoints/` every epoch.
+
+### 2b. Test the Model in the GUI
+
+```bash
+python src/5_gui.py                       # http://127.0.0.1:7860
+python src/5_gui.py --server-name 0.0.0.0 --server-port 7860 --share  # network/public link
+```
+
+Upload a vocal, choose a style preset or type a prompt, pick a checkpoint
+(or the base pretrained model for a first smoke test before training),
+then **Generate remix**. Play/download WAV or MP3 in the browser;
+generations are also saved under `outputs/`. The model loads lazily on
+the first Generate click, and reloads only when checkpoint/device changes.
 
 ### 3. Generate Remixes
 
@@ -142,6 +164,10 @@ sample_rate: 32000
 chunk_duration: 30.0
 min_chunk_duration: 10.0
 silence_threshold: 0.01
+processed_format: "flac"     # flac (lossless) | wav | ogg (lossy)
+compression_level: 1.0       # 0.0-1.0 for FLAC/OGG
+move_processed_to_archive: true
+archive_data_dir: "data/processed_archive"
 
 # Training
 batch_size: 2

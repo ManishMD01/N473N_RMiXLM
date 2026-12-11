@@ -52,9 +52,21 @@ class RemixGenerator:
     
     def _load_model(self, checkpoint_path: str) -> MusicGen:
         logger.info(f"Loading model from {checkpoint_path}")
-        
+
         model = MusicGen.get_pretrained(self.config['model_name'], device=self.device)
-        
+
+        # No checkpoint (None / "" / "pretrained") -> use the base pretrained
+        # model unmodified. This is what the GUI uses for a first smoke test
+        # before any fine-tuning has been done.
+        if not checkpoint_path or str(checkpoint_path).lower() in ("pretrained", "none"):
+            logger.info("No checkpoint given - using base pretrained model as-is")
+            model.lm.eval()
+            model.compression_model.eval()
+            for param in model.parameters():
+                param.requires_grad = False
+            logger.info("Model loaded successfully")
+            return model
+
         checkpoint = torch.load(checkpoint_path, map_location='cpu')
         
         if self.config['use_lora']:

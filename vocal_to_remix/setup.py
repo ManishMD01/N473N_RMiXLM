@@ -37,8 +37,11 @@ def detect_os():
                 content = f.read().lower()
                 if "ubuntu" in content or "debian" in content:
                     return "ubuntu"
+<<<<<<< ours
                 elif "oracle" in content:
                     return "ol"
+=======
+>>>>>>> theirs
                 elif "fedora" in content or "rhel" in content:
                     return "fedora"
                 elif "arch" in content:
@@ -66,6 +69,7 @@ def install_system_deps(os_type, skip_system):
 
     print(f"[INFO] Installing system dependencies for {os_type}...")
 
+<<<<<<< ours
     linux_distros = ["ubuntu", "debian", "ol", "fedora", "arch"]
     if os_type in linux_distros and os.name == "posix" and os.geteuid() != 0:
         if not check_command("sudo"):
@@ -82,6 +86,14 @@ def install_system_deps(os_type, skip_system):
         run_cmd(f"{privilege}dnf install -y ffmpeg libsndfile sox-devel git curl wget gcc gcc-c++ make python3-venv python3-devel")
     elif os_type == "arch":
         run_cmd(f"{privilege}pacman -S --needed --noconfirm ffmpeg libsndfile sox git curl wget base-devel python-virtualenv")
+=======
+    if os_type in ["ubuntu", "debian"]:
+        run_cmd("apt-get update && apt-get install -y ffmpeg libsndfile1 libsox-dev git curl wget build-essential python3-venv python3-dev")
+    elif os_type == "fedora":
+        run_cmd("dnf install -y ffmpeg libsndfile sox-devel git curl wget gcc gcc-c++ make python3-venv python3-devel")
+    elif os_type == "arch":
+        run_cmd("pacman -S --needed --noconfirm ffmpeg libsndfile sox git curl wget base-devel python-virtualenv")
+>>>>>>> theirs
     elif os_type == "macos":
         if not check_command("brew"):
             raise RuntimeError("Homebrew not found. Install from https://brew.sh")
@@ -188,9 +200,13 @@ def install_requirements(pip):
     """Install Python requirements."""
     print("[INFO] Installing Python dependencies...")
     run_cmd([pip, "install", "--upgrade", "pip", "setuptools", "wheel"])
+<<<<<<< ours
     run_cmd([pip, "install", "--only-binary=av", "av>=12.0.0,<13.0.0"])
     run_cmd([pip, "install", "-r", str(REQUIREMENTS_FILE)])
     run_cmd([pip, "install", "--no-deps", "xformers==0.0.36", "audiocraft==1.3.0"])
+=======
+    run_cmd([pip, "install", "-r", str(REQUIREMENTS_FILE)])
+>>>>>>> theirs
 
 
 def setup_checkpoints(model_path):

@@ -11,6 +11,22 @@ min_chunk_duration: 10.0
 # RMS energy threshold for silence detection (0.0-1.0)
 silence_threshold: 0.01
 
+# Processed chunk storage format (written by 1_prepare_dataset.py)
+#   flac - lossless FLAC (PCM_16), ~35-45% smaller than WAV, fast
+#          read/write via soundfile/libsndfile. RECOMMENDED.
+#   wav  - legacy uncompressed WAV (largest, fastest raw IO)
+#   ogg  - lossy Ogg Vorbis, ~85% smaller but degrades training targets
+processed_format: "flac"
+# Compression level for FLAC/OGG: 0.0 (fastest) - 1.0 (smallest/slowest).
+# Integer FLAC levels 0-8 are also accepted (e.g. 8 -> 1.0).
+compression_level: 1.0
+
+# After a raw file is successfully processed into chunks it is MOVED
+# from raw_data_dir to archive_data_dir, so re-running data prep only
+# processes newly added files (set false / use --no-archive to disable).
+move_processed_to_archive: true
+archive_data_dir: "data/processed_archive"
+
 # Training hyperparameters
 batch_size: 2
 gradient_accumulation_steps: 4

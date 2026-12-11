@@ -7,26 +7,56 @@ This script:
 2. Uses Demucs to separate vocals from instrumental
 3. Resamples to 32kHz (MusicGen native rate)
 4. Slices into 30-second synchronized chunks
-5. Generates AudioCraft-compatible JSONL manifest
+5. Saves chunks as compressed FLAC (lossless, much smaller than WAV)
+6. Generates AudioCraft-compatible JSONL manifest (incremental)
+7. Moves each successfully processed raw file to the archive folder
+   (data/processed_archive/) so re-running never re-processes it
+
+Processed-chunk format (config: processed_format)
+--------------------------------------------------
+flac : lossless FLAC, PCM_16 via libsndfile (soundfile). ~35-45% smaller
+       than WAV on typical music, bit-exact 16-bit audio, fast read/write
+       (~35 ms to write a 30 s chunk). Recommended for training data.
+ogg  : lossy Ogg Vorbis. ~85% smaller than WAV but lossy - only use if
+       disk space matters more than fidelity of the training targets.
+wav  : legacy uncompressed PCM_16 WAV.
+
+Re-running this script is incremental: files already moved to the archive
+are not seen again, pair numbering continues after the highest existing
+pair, and existing train/val manifests are kept and appended to.
 """
 
-import os
-import json
 import argparse
+import json
+import os
+import random
+import re
+import shutil
 import subprocess
+import tempfile
 import warnings
+from dataclasses import asdict, dataclass
+from datetime import datetime
 from pathlib import Path
-from typing import List, Tuple, Optional
-from dataclasses import dataclass, asdict
+from typing import Dict, List, Optional, Tuple
 
+import librosa
+import numpy as np
+import soundfile as sf
 import torch
 import torchaudio
-import soundfile as sf
-import numpy as np
 from tqdm import tqdm
-import librosa
 
 warnings.filterwarnings("ignore", category=UserWarning)
+
+AUDIO_EXTENSIONS = {".wav", ".mp3", ".flac", ".ogg", ".m4a"}
+
+# processed_format -> (extension, soundfile format, subtype, lossy?)
+FORMAT_OPTIONS: Dict[str, Tuple[str, str, Optional[str], bool]] = {
+    "flac": (".flac", "FLAC", "PCM_16", False),
+    "wav": (".wav", "WAV", "PCM_16", False),
+    "ogg": (".ogg", "OGG", "VORBIS", True),
+}
 
 
 @dataclass
@@ -36,37 +66,62 @@ class AudioPair:
     remix_path: str
     duration: float
     description: str = "energetic electronic remix"
+    source_file: str = ""  # raw file this chunk came from (now in the archive)
+
+
+def normalize_compression_level(level) -> float:
+    """Normalize a compression level to libsndfile's 0.0-1.0 float range.
+
+    Accepts either 0.0-1.0 (libsndfile/soundfile convention) or an integer
+    0-8 (native FLAC level convention), which is mapped onto 0.0-1.0.
+    """
+    try:
+        level = float(level)
+    except (TypeError, ValueError):
+        return 1.0
+    if level > 1.0:  # e.g. user wrote FLAC level 8
+        level = level / 8.0
+    return min(1.0, max(0.0, level))
 
 
 class AudioProcessor:
-    """Handles audio loading, resampling, and chunking."""
-    
-    def __init__(self, target_sr: int = 32000, chunk_duration: float = 30.0, 
-                 min_chunk_duration: float = 10.0, silence_threshold: float = 0.01):
+    """Handles audio loading, resampling, chunking and compressed saving."""
+
+    def __init__(self, target_sr: int = 32000, chunk_duration: float = 30.0,
+                 min_chunk_duration: float = 10.0, silence_threshold: float = 0.01,
+                 processed_format: str = "flac", compression_level: float = 1.0):
+        fmt = str(processed_format).lower()
+        if fmt not in FORMAT_OPTIONS:
+            raise ValueError(
+                f"Unsupported processed_format '{processed_format}'. "
+                f"Choose one of: {', '.join(FORMAT_OPTIONS)}")
+        self.extension, self.sf_format, self.sf_subtype, self.lossy = FORMAT_OPTIONS[fmt]
+        self.processed_format = fmt
+        self.compression_level = normalize_compression_level(compression_level)
         self.target_sr = target_sr
         self.chunk_samples = int(chunk_duration * target_sr)
         self.min_chunk_samples = int(min_chunk_duration * target_sr)
         self.silence_threshold = silence_threshold
-    
+
     def load_audio(self, path: str) -> Tuple[torch.Tensor, int]:
-        """Load audio file and return waveform tensor and sample rate."""
+        """Load audio file (any libsndfile format) via soundfile - fast C reader."""
         audio, sr = sf.read(path, dtype="float32", always_2d=True)
         waveform = torch.from_numpy(audio.T.copy())
         return waveform, sr
-    
+
     def resample(self, waveform: torch.Tensor, orig_sr: int) -> torch.Tensor:
         """Resample waveform to target sample rate."""
         if orig_sr != self.target_sr:
             resampler = torchaudio.transforms.Resample(orig_sr, self.target_sr)
             waveform = resampler(waveform)
         return waveform
-    
+
     def to_mono(self, waveform: torch.Tensor) -> torch.Tensor:
         """Convert to mono by averaging channels."""
         if waveform.shape[0] > 1:
             waveform = waveform.mean(dim=0, keepdim=True)
         return waveform
-    
+
     def compute_rms(self, waveform: torch.Tensor, frame_length: int = 1024, hop_length: int = 512) -> np.ndarray:
         """Compute RMS energy for silence detection."""
         if waveform.dim() > 1:
@@ -74,57 +129,76 @@ class AudioProcessor:
         waveform_np = waveform.numpy()
         rms = librosa.feature.rms(y=waveform_np, frame_length=frame_length, hop_length=hop_length)[0]
         return rms
-    
+
     def is_silent(self, waveform: torch.Tensor) -> bool:
         """Check if audio chunk is mostly silent based on RMS."""
         rms = self.compute_rms(waveform)
         return np.mean(rms) < self.silence_threshold
-    
+
     def slice_chunks(self, vocal: torch.Tensor, remix: torch.Tensor) -> List[Tuple[torch.Tensor, torch.Tensor]]:
         """Slice vocal and remix into synchronized chunks."""
         assert vocal.shape == remix.shape, "Vocal and remix must have same shape"
-        
+
         total_samples = vocal.shape[-1]
         chunks = []
-        
+
         for start in range(0, total_samples, self.chunk_samples):
             end = min(start + self.chunk_samples, total_samples)
             chunk_len = end - start
-            
+
             if chunk_len < self.min_chunk_samples:
                 continue
-            
+
             vocal_chunk = vocal[:, start:end]
             remix_chunk = remix[:, start:end]
-            
+
             if self.is_silent(vocal_chunk):
                 continue
-            
+
             chunks.append((vocal_chunk, remix_chunk))
-        
+
         return chunks
-    
+
     def save_chunk(self, waveform: torch.Tensor, path: Path):
-        """Save audio chunk to file."""
-        audio = waveform.detach().cpu().numpy().T
-        sf.write(str(path), audio, self.target_sr, format="WAV", subtype="PCM_16")
+        """Save a chunk compressed (FLAC by default), atomically.
+
+        Writes to a temporary sibling file first and then os.replace()s it
+        into place, so a crash/interruption never leaves a truncated chunk
+        that a later run would mistake for a finished pair.
+        """
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        audio = waveform.detach().cpu().numpy().T  # soundfile wants [samples, channels]
+        kwargs: Dict[str, object] = {}
+        if self.sf_subtype is not None:
+            kwargs["subtype"] = self.sf_subtype
+        if self.sf_format in ("FLAC", "OGG"):
+            kwargs["compression_level"] = self.compression_level
+
+        tmp_path = path.with_name(f".tmp_{path.name}")
+        try:
+            sf.write(str(tmp_path), audio, self.target_sr, format=self.sf_format, **kwargs)
+            os.replace(tmp_path, path)
+        finally:
+            if tmp_path.exists():
+                tmp_path.unlink()
 
 
 class DemucsSeparator:
     """Wrapper for Demucs stem separation."""
-    
+
     def __init__(self, model: str = "htdemucs", device: str = "cuda"):
         self.model = model
         self.device = device
         self._check_demucs()
-    
+
     def _check_demucs(self):
         """Verify Demucs is available."""
         try:
-            import demucs
+            import demucs  # noqa: F401
         except ImportError:
             raise RuntimeError("Demucs not installed. Run: pip install demucs")
-    
+
     def separate(self, input_path: str, output_dir: Path) -> Tuple[Path, Path]:
         """
         Separate audio into vocals and no_vocals (instrumental).
@@ -132,7 +206,7 @@ class DemucsSeparator:
         """
         output_dir = Path(output_dir)
         output_dir.mkdir(parents=True, exist_ok=True)
-        
+
         cmd = [
             "python", "-m", "demucs.separate",
             "-n", self.model,
@@ -141,18 +215,18 @@ class DemucsSeparator:
             "--two-stems", "vocals",
             input_path
         ]
-        
+
         result = subprocess.run(cmd, capture_output=True, text=True)
         if result.returncode != 0:
             raise RuntimeError(f"Demucs separation failed: {result.stderr}")
-        
+
         input_stem = Path(input_path).stem
         vocals_path = output_dir / self.model / input_stem / "vocals.wav"
         no_vocals_path = output_dir / self.model / input_stem / "no_vocals.wav"
-        
+
         if not vocals_path.exists() or not no_vocals_path.exists():
             raise FileNotFoundError(f"Demucs output not found at {vocals_path} or {no_vocals_path}")
-        
+
         return vocals_path, no_vocals_path
 
 
@@ -160,7 +234,7 @@ def generate_description_from_filename(filename: str) -> str:
     """Generate a basic description from filename. Can be enhanced with tagging models."""
     stem = Path(filename).stem.lower()
     tags = []
-    
+
     genre_keywords = {
         "house": "house", "techno": "techno", "trance": "trance",
         "dubstep": "dubstep", "dnb": "drum and bass", "drum and bass": "drum and bass",
@@ -168,140 +242,275 @@ def generate_description_from_filename(filename: str) -> str:
         "pop": "pop", "rock": "rock", "hip hop": "hip hop", "rap": "rap",
         "edm": "electronic dance music", "electronic": "electronic"
     }
-    
+
     for kw, tag in genre_keywords.items():
         if kw in stem:
             tags.append(tag)
-    
+
     bpm = None
-    import re
     bpm_match = re.search(r'(\d{2,3})\s?bpm', stem)
     if bpm_match:
         bpm = int(bpm_match.group(1))
-    
+
     desc_parts = []
     if tags:
         desc_parts.append(", ".join(tags[:2]) + " remix")
     else:
         desc_parts.append("electronic remix")
-    
+
     if bpm:
         desc_parts.append(f"{bpm} bpm")
-    
+
     return ", ".join(desc_parts)
 
 
-def prepare_dataset(config_path: str):
-    """Main dataset preparation pipeline."""
+def archive_processed_file(raw_file: Path, archive_dir: Path) -> Path:
+    """Move a successfully processed raw file into the archive folder.
+
+    Name collisions get a timestamp (and counter if needed) suffix instead
+    of overwriting an already-archived file. Moving out of raw_remixes/ is
+    what makes re-runs incremental: the scanner only looks in raw_remixes/.
+    """
+    archive_dir = Path(archive_dir)
+    archive_dir.mkdir(parents=True, exist_ok=True)
+
+    dest = archive_dir / raw_file.name
+    if dest.exists():
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        dest = archive_dir / f"{raw_file.stem}_{stamp}{raw_file.suffix}"
+        counter = 1
+        while dest.exists():
+            dest = archive_dir / f"{raw_file.stem}_{stamp}_{counter}{raw_file.suffix}"
+            counter += 1
+
+    shutil.move(str(raw_file), str(dest))
+    return dest
+
+
+def load_existing_pairs(manifest_path: Path) -> List[Dict]:
+    """Load an existing JSONL manifest (empty list if it does not exist)."""
+    if not manifest_path.exists():
+        return []
+    pairs = []
+    with open(manifest_path, "r") as f:
+        for line in f:
+            line = line.strip()
+            if line:
+                pairs.append(json.loads(line))
+    return pairs
+
+
+def next_pair_index(processed_dir: Path, existing_pairs: List[Dict]) -> int:
+    """Continue pair numbering after the highest existing pair index.
+
+    Prevents a second (incremental) run from overwriting pair_0000... of
+    the first run - the old behaviour when the counter restarted at 0.
+    """
+    highest = -1
+    pattern = re.compile(r"pair_(\d+)")
+    for path in processed_dir.glob("pair_*"):
+        match = pattern.search(path.name)
+        if match:
+            highest = max(highest, int(match.group(1)))
+    for pair in existing_pairs:
+        for key in ("vocal_path", "remix_path"):
+            match = pattern.search(str(pair.get(key, "")))
+            if match:
+                highest = max(highest, int(match.group(1)))
+    return highest + 1
+
+
+def prepare_dataset(config_path: str, archive: Optional[bool] = None,
+                    archive_dir_override: Optional[str] = None,
+                    format_override: Optional[str] = None,
+                    compression_override: Optional[float] = None):
+    """Main dataset preparation pipeline (incremental)."""
     import yaml
-    
+
     with open(config_path, 'r') as f:
         config = yaml.safe_load(f)
-    
-    raw_dir = Path(config['raw_data_dir'])
-    processed_dir = Path(config['processed_data_dir'])
+
+    raw_dir = Path(config.get('raw_data_dir', 'data/raw_remixes'))
+    processed_dir = Path(config.get('processed_data_dir', 'data/processed'))
     processed_dir.mkdir(parents=True, exist_ok=True)
-    
+
+    archive_dir = Path(archive_dir_override or config.get('archive_data_dir', 'data/processed_archive'))
+    move_to_archive = config.get('move_processed_to_archive', True)
+    if archive is not None:
+        move_to_archive = archive
+    if move_to_archive:
+        if archive_dir.resolve() == raw_dir.resolve() or raw_dir.resolve() in archive_dir.resolve().parents:
+            raise ValueError(
+                f"Archive folder ({archive_dir}) must not be inside the raw "
+                f"folder ({raw_dir}), otherwise archived files would be "
+                "scanned and processed again.")
+
     target_sr = config['sample_rate']
-    chunk_duration = config['chunk_duration']
-    min_chunk_duration = config['min_chunk_duration']
-    silence_threshold = config['silence_threshold']
-    
-    processor = AudioProcessor(target_sr, chunk_duration, min_chunk_duration, silence_threshold)
+    processor = AudioProcessor(
+        target_sr=target_sr,
+        chunk_duration=config['chunk_duration'],
+        min_chunk_duration=config['min_chunk_duration'],
+        silence_threshold=config['silence_threshold'],
+        processed_format=format_override or config.get('processed_format', 'flac'),
+        compression_level=(compression_override if compression_override is not None
+                           else config.get('compression_level', 1.0)),
+    )
+    if processor.lossy:
+        print(f"WARNING: processed_format='{processor.processed_format}' is LOSSY. "
+              "Training targets will contain compression artifacts. "
+              "Use 'flac' for lossless training data.")
+
     separator = DemucsSeparator(device="cuda" if torch.cuda.is_available() else "cpu")
-    
-    audio_files = list(raw_dir.glob("*.wav")) + list(raw_dir.glob("*.mp3")) + \
-                  list(raw_dir.glob("*.flac")) + list(raw_dir.glob("*.ogg"))
-    
+
+    train_manifest = Path(config['train_manifest'])
+    val_manifest = Path(config['val_manifest'])
+    val_ratio = float(config.get('val_split_ratio', 0.1))
+
+    existing_train = load_existing_pairs(train_manifest)
+    existing_val = load_existing_pairs(val_manifest)
+    pair_counter = next_pair_index(processed_dir, existing_train + existing_val)
+    split_rng = random.Random(42)
+
+    audio_files = sorted(
+        p for p in raw_dir.iterdir()
+        if p.is_file() and p.suffix.lower() in AUDIO_EXTENSIONS)
+
     if not audio_files:
-        print(f"No audio files found in {raw_dir}")
+        total_existing = len(existing_train) + len(existing_val)
+        if total_existing:
+            print(f"No new files in {raw_dir} (already-processed files live in "
+                  f"{archive_dir}). Existing manifests unchanged: "
+                  f"{len(existing_train)} train + {len(existing_val)} val pairs.")
+        else:
+            print(f"No audio files found in {raw_dir}. "
+                  f"Drop new tracks there and re-run; processed ones are "
+                  f"moved to {archive_dir} automatically.")
         return
-    
-    print(f"Found {len(audio_files)} audio files to process")
-    
-    all_pairs = []
-    pair_counter = 0
-    
+
+    print(f"Found {len(audio_files)} new audio file(s) to process "
+          f"(format={processor.processed_format}, compression_level={processor.compression_level}, "
+          f"move_to_archive={move_to_archive})")
+
+    new_train_pairs: List[AudioPair] = []
+    new_val_pairs: List[AudioPair] = []
+
     for audio_file in tqdm(audio_files, desc="Processing tracks"):
         try:
             print(f"\nProcessing: {audio_file.name}")
-            
+
+            chunks_saved = 0
             with tempfile.TemporaryDirectory() as tmpdir:
                 vocals_path, no_vocals_path = separator.separate(str(audio_file), Path(tmpdir))
-                
+
                 vocal_wave, vocal_sr = processor.load_audio(str(vocals_path))
                 remix_wave, remix_sr = processor.load_audio(str(no_vocals_path))
-                
+
                 vocal_wave = processor.resample(vocal_wave, vocal_sr)
                 remix_wave = processor.resample(remix_wave, remix_sr)
-                
+
                 vocal_wave = processor.to_mono(vocal_wave)
                 remix_wave = processor.to_mono(remix_wave)
-                
+
                 min_len = min(vocal_wave.shape[-1], remix_wave.shape[-1])
                 vocal_wave = vocal_wave[:, :min_len]
                 remix_wave = remix_wave[:, :min_len]
-                
+
                 chunks = processor.slice_chunks(vocal_wave, remix_wave)
-                
                 description = generate_description_from_filename(audio_file.name)
-                
-                for i, (vocal_chunk, remix_chunk) in enumerate(chunks):
+
+                for vocal_chunk, remix_chunk in chunks:
                     pair_id = f"pair_{pair_counter:04d}"
-                    vocal_out = processed_dir / f"{pair_id}_vocal.wav"
-                    remix_out = processed_dir / f"{pair_id}_remix.wav"
-                    
+                    vocal_out = processed_dir / f"{pair_id}_vocal{processor.extension}"
+                    remix_out = processed_dir / f"{pair_id}_remix{processor.extension}"
+
                     processor.save_chunk(vocal_chunk, vocal_out)
                     processor.save_chunk(remix_chunk, remix_out)
-                    
+
                     duration = vocal_chunk.shape[-1] / target_sr
                     pair = AudioPair(
                         vocal_path=str(vocal_out.relative_to(processed_dir.parent)),
                         remix_path=str(remix_out.relative_to(processed_dir.parent)),
                         duration=duration,
-                        description=description
+                        description=description,
+                        source_file=audio_file.name,
                     )
-                    all_pairs.append(pair)
+                    if split_rng.random() < val_ratio:
+                        new_val_pairs.append(pair)
+                    else:
+                        new_train_pairs.append(pair)
+                    chunks_saved += 1
                     pair_counter += 1
-                    
+
+            if chunks_saved > 0:
+                if move_to_archive:
+                    archived = archive_processed_file(audio_file, archive_dir)
+                    print(f"Created {chunks_saved} chunk pair(s); archived raw file -> {archived}")
+                else:
+                    print(f"Created {chunks_saved} chunk pair(s); --no-archive set, "
+                          "raw file left in place (it WILL be re-processed next run)")
+            else:
+                print(f"No usable chunks from {audio_file.name} (silent/too short); "
+                      "raw file left in place for inspection/retry")
+
         except Exception as e:
-            print(f"Error processing {audio_file.name}: {e}")
+            print(f"Error processing {audio_file.name}: {e} "
+                  "(raw file left in place for retry)")
             continue
 
-    if not all_pairs:
+    if not new_train_pairs and not new_val_pairs:
+        if existing_train or existing_val:
+            print("No new pairs created; existing manifests left unchanged.")
+            return
         raise RuntimeError(
             "No training pairs were created. Check the per-track errors above and "
-            "ensure FFmpeg is available for MP3 input."
-        )
-    
-    train_manifest = Path(config['train_manifest'])
-    val_manifest = Path(config['val_manifest'])
-    val_ratio = config['val_split_ratio']
-    
-    np.random.shuffle(all_pairs)
-    val_size = int(len(all_pairs) * val_ratio)
-    val_pairs = all_pairs[:val_size]
-    train_pairs = all_pairs[val_size:]
-    
-    def write_manifest(pairs, path):
+            "ensure FFmpeg is available for MP3 input.")
+
+    def write_manifest(pairs, path: Path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        seen = set()
+        unique = []
+        for pair in pairs:
+            key = (pair.get("vocal_path"), pair.get("remix_path"))
+            if key not in seen:
+                seen.add(key)
+                unique.append(pair)
         with open(path, 'w') as f:
-            for pair in pairs:
-                f.write(json.dumps(asdict(pair)) + '\n')
-    
-    write_manifest(train_pairs, train_manifest)
-    write_manifest(val_pairs, val_manifest)
-    
-    print(f"\nDone! Created {len(train_pairs)} training pairs and {len(val_pairs)} validation pairs")
+            for pair in unique:
+                f.write(json.dumps(pair) + '\n')
+        return unique
+
+    train_pairs = write_manifest(
+        existing_train + [asdict(p) for p in new_train_pairs], train_manifest)
+    val_pairs = write_manifest(
+        existing_val + [asdict(p) for p in new_val_pairs], val_manifest)
+
+    print(f"\nDone! Added {len(new_train_pairs)} training + {len(new_val_pairs)} validation pairs "
+          f"(format={processor.processed_format})")
+    print(f"Totals: {len(train_pairs)} train + {len(val_pairs)} val pairs")
     print(f"Manifests saved to {train_manifest} and {val_manifest}")
+    if move_to_archive:
+        print(f"Processed raw files archived in {archive_dir} "
+              "(re-running now only processes newly added files)")
 
 
 if __name__ == "__main__":
-    import tempfile
-    import yaml
-    
     parser = argparse.ArgumentParser(description="Prepare Vocal-to-Remix Dataset")
     parser.add_argument("--config", type=str, default="configs/train_config.yaml",
                         help="Path to config YAML")
+    parser.add_argument("--no-archive", action="store_true",
+                        help="Keep raw files in raw_remixes/ after processing "
+                             "(they will be re-processed on the next run)")
+    parser.add_argument("--archive-dir", type=str, default=None,
+                        help="Archive folder for processed raw files "
+                             "(default: config archive_data_dir, data/processed_archive)")
+    parser.add_argument("--format", type=str, default=None, choices=list(FORMAT_OPTIONS),
+                        help="Processed chunk format: flac (lossless, default), wav, ogg (lossy)")
+    parser.add_argument("--compression-level", type=float, default=None,
+                        help="Compression level 0.0-1.0 (or FLAC 0-8); default from config")
     args = parser.parse_args()
-    
-    prepare_dataset(args.config)
+
+    prepare_dataset(args.config,
+                    archive=False if args.no_archive else None,
+                    archive_dir_override=args.archive_dir,
+                    format_override=args.format,
+                    compression_override=args.compression_level)

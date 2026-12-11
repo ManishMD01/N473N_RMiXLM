@@ -94,6 +94,15 @@ processed_data_dir: "data/processed"
 train_manifest: "data/processed/train.jsonl"
 val_manifest: "data/processed/val.jsonl"
 val_split_ratio: 0.1         # 10% for validation
+
+# Processed chunk storage: flac = lossless & ~40% smaller than WAV (recommended)
+processed_format: "flac"     # flac | wav | ogg (lossy)
+compression_level: 1.0       # 0.0 fastest - 1.0 smallest
+
+# Move each processed raw file out of raw_data_dir into the archive so
+# re-running data prep never re-processes the same track
+move_processed_to_archive: true
+archive_data_dir: "data/processed_archive"
 ```
 
 ### 2.3 Run Data Preparation
@@ -108,18 +117,25 @@ python src/1_prepare_dataset.py --config configs/train_config.yaml
 2. Both resampled to 32kHz mono
 3. Sliced into synchronized 30-second chunks
 4. Silent vocal chunks discarded (RMS < 0.01)
-5. Pairs saved as `pair_XXXX_vocal.wav` + `pair_XXXX_remix.wav`
-6. Manifests written: `train.jsonl` (90%) + `val.jsonl` (10%)
+5. Pairs saved as compressed `pair_XXXX_vocal.flac` + `pair_XXXX_remix.flac`
+   (lossless FLAC via libsndfile: ~35–45% smaller than WAV, fast read/write;
+   the loader reads `.flac` transparently)
+6. Manifests written: `train.jsonl` (~90%) + `val.jsonl` (~10%)
+7. Each successfully processed raw file is **moved** from
+   `data/raw_remixes/` to `data/processed_archive/`, so re-running this
+   script only processes newly added files. Pair numbering and manifests
+   are incremental (existing pairs are kept, never overwritten).
+   Failed/empty tracks stay in `raw_remixes/` for retry; use
+   `--no-archive` to disable the move.
 
 **Expected output:**
 ```
-Found 25 audio files to process
+Found 25 new audio file(s) to process (format=flac, ...)
 Processing: track_01.wav
-  Separated vocals + instrumental
-  Created 8 chunk pairs
+Created 8 chunk pair(s); archived raw file -> data/processed_archive/track_01.wav
 ...
-Done! Created 187 training pairs and 21 validation pairs
-Manifests saved to data/processed/train.jsonl and data/processed/val.jsonl
+Done! Added 187 training + 21 validation pairs (format=flac)
+Totals: 187 train + 21 val pairs
 ```
 
 ### 2.4 Verify Processed Data
@@ -127,14 +143,18 @@ Manifests saved to data/processed/train.jsonl and data/processed/val.jsonl
 ```bash
 # Check manifest format
 head -3 data/processed/train.jsonl
-# {"vocal_path": "processed/pair_0000_vocal.wav", "remix_path": "processed/pair_0000_remix.wav", "duration": 30.0, "description": "energetic house remix, 128 bpm"}
+# {"vocal_path": "processed/pair_0000_vocal.flac", "remix_path": "processed/pair_0000_remix.flac", "duration": 30.0, "description": "energetic house remix, 128 bpm", "source_file": "track_01.wav"}
 
 # Count pairs
 wc -l data/processed/train.jsonl data/processed/val.jsonl
 
 # Listen to a sample pair
-ffplay -nodisp -autoexit data/processed/pair_0000_vocal.wav
-ffplay -nodisp -autoexit data/processed/pair_0000_remix.wav
+ffplay -nodisp -autoexit data/processed/pair_0000_vocal.flac
+ffplay -nodisp -autoexit data/processed/pair_0000_remix.flac
+
+# Confirm processed raw files were archived (raw_remixes/ should be empty)
+ls data/raw_remixes/        # -> nothing (new tracks go here)
+ls data/raw_remixes/ >/dev/null; ls data/processed_archive/ | head
 ```
 
 ---
@@ -264,6 +284,14 @@ python src/4_inference.py \
 
 # Listen
 ffplay -nodisp -autoexit test_output.wav
+```
+
+Or test interactively in the browser GUI (upload vocal → prompt/preset →
+pick checkpoint → Generate; also works with the base pretrained model
+before training):
+
+```bash
+python src/5_gui.py    # then open http://127.0.0.1:7860
 ```
 
 ### 5.3 Quality Checklist
@@ -470,16 +498,19 @@ Before considering model "done":
 vocal_to_remix/
 ├── configs/train_config.yaml      # ← EDIT THIS for your setup
 ├── data/
-│   ├── raw_remixes/               # ← PUT YOUR TRACKS HERE
-│   └── processed/                 # Generated (don't edit)
+│   ├── raw_remixes/               # ← PUT NEW TRACKS HERE (emptied into archive after prep)
+│   ├── processed_archive/         # Processed raw files (auto-moved here)
+│   └── processed/                 # Generated .flac pairs + manifests (don't edit)
 ├── src/
-│   ├── 1_prepare_dataset.py       # Run once per dataset
+│   ├── 1_prepare_dataset.py       # Run per batch of new tracks (incremental)
 │   ├── 2_dataset_loader.py        # Dataset + collator
 │   ├── 3_train.py                 # ← RUN THIS to train
-│   └── 4_inference.py             # ← RUN THIS to generate
+│   ├── 4_inference.py             # ← RUN THIS to generate (CLI)
+│   └── 5_gui.py                   # ← RUN THIS to test in browser (Gradio GUI)
 ├── checkpoints/                   # Model weights (auto)
-│   ├── best_model.pt              # ← USE THIS for inference
+│   ├── best_model.pt              # ← USE THIS for inference/GUI
 │   └── training.log               # Training metrics
+├── outputs/                       # GUI generations (auto)
 ├── requirements.txt
 └── README.md
 ```

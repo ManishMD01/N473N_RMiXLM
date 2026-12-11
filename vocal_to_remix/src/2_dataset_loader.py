@@ -4,6 +4,10 @@ Custom PyTorch Dataset for Vocal-to-Remix Training
 
 Loads paired vocal/remix audio chunks and text prompts,
 returns tensors formatted for MusicGen Melody fine-tuning.
+
+Chunks are read with soundfile/libsndfile, so the compressed .flac
+files written by 1_prepare_dataset.py (lossless, ~40% smaller than
+.wav) load transparently - legacy .wav pairs keep working too.
 """
 
 import json
@@ -65,7 +69,8 @@ class VocalRemixDataset(Dataset):
         self.segment_samples = int(segment_duration * sample_rate)
         self.random_crop = random_crop
         self.augment = augment
-        
+        self.manifest_path = Path(manifest_path)
+
         self.items = self._load_manifest(manifest_path, max_length)
         print(f"Loaded {len(self.items)} samples from {manifest_path}")
     
@@ -84,7 +89,11 @@ class VocalRemixDataset(Dataset):
         return len(self.items)
     
     def _load_audio(self, path: Union[str, Path]) -> torch.Tensor:
-        """Load and preprocess audio file."""
+        """Load audio via soundfile (fast libsndfile reader).
+
+        Format-agnostic: reads the compressed .flac chunks produced by
+        1_prepare_dataset.py as well as legacy .wav (and .ogg/.mp3).
+        """
         audio, sr = sf.read(str(path), dtype="float32", always_2d=True)
         waveform = torch.from_numpy(audio.T.copy())
         
@@ -130,16 +139,35 @@ class VocalRemixDataset(Dataset):
         
         return waveform
     
+    def _resolve_path(self, manifest_entry_path: Union[str, Path]) -> Path:
+        """Resolve a manifest-relative audio path robustly.
+
+        Manifests written by 1_prepare_dataset.py store paths relative to
+        the data folder (e.g. ``processed/pair_0000_vocal.flac``), while the
+        manifest itself lives at ``data/processed/train.jsonl``.  Try, in
+        order: as-is (absolute or CWD-relative), relative to the manifest's
+        parent folder, and relative to its grandparent (the data folder -
+        the case above).  The first existing candidate wins.
+        """
+        path = Path(manifest_entry_path)
+        if path.is_absolute():
+            return path
+        candidates = [
+            path,
+            self.manifest_path.parent / path,
+            self.manifest_path.parent.parent / path,
+            Path.cwd() / "data" / path,
+        ]
+        for candidate in candidates:
+            if candidate.exists():
+                return candidate
+        return self.manifest_path.parent.parent / path
+
     def __getitem__(self, idx: int) -> DatasetItem:
         item = self.items[idx]
-        
-        vocal_path = Path(item['vocal_path'])
-        remix_path = Path(item['remix_path'])
-        
-        if not vocal_path.is_absolute():
-            vocal_path = Path(item['vocal_path']).resolve()
-        if not remix_path.is_absolute():
-            remix_path = Path(item['remix_path']).resolve()
+
+        vocal_path = self._resolve_path(item['vocal_path'])
+        remix_path = self._resolve_path(item['remix_path'])
         
         vocal_wave = self._load_audio(vocal_path)
         remix_wave = self._load_audio(remix_path)

@@ -28,8 +28,11 @@ SKIP_SYSTEM=false
 MODEL_PATH=""
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 VENV_DIR="${PROJECT_DIR}/venv"
+<<<<<<< ours
 PYTHON_BIN_OVERRIDE="${PYTHON_BIN:-}"
 PYTHON_BIN="${PYTHON_BIN:-python3}"
+=======
+>>>>>>> theirs
 
 # =============================================================================
 # Helper Functions
@@ -48,6 +51,7 @@ check_command() {
     command -v "$1" >/dev/null 2>&1
 }
 
+<<<<<<< ours
 run_privileged() {
     if [[ $EUID -eq 0 ]]; then
         "$@"
@@ -56,6 +60,8 @@ run_privileged() {
     fi
 }
 
+=======
+>>>>>>> theirs
 # =============================================================================
 # Parse Arguments
 # =============================================================================
@@ -101,6 +107,7 @@ install_system_deps() {
     log_info "Installing system dependencies..."
 
     case $OS in
+<<<<<<< ours
         ubuntu|debian|pop|linuxmint|ol|fedora|rhel|centos|rocky|almalinux|arch|manjaro)
             if [[ $EUID -ne 0 ]] && ! check_command sudo; then
                 log_warn "sudo is unavailable and this shell is not root; skipping system packages. Install ffmpeg, libsndfile, sox, git, and build tools as an administrator."
@@ -113,6 +120,11 @@ install_system_deps() {
         ubuntu|debian|pop|linuxmint)
             run_privileged apt-get update
             run_privileged apt-get install -y \
+=======
+        ubuntu|debian|pop|linuxmint)
+            sudo apt-get update
+            sudo apt-get install -y \
+>>>>>>> theirs
                 ffmpeg \
                 libsndfile1 \
                 libsox-dev \
@@ -123,8 +135,13 @@ install_system_deps() {
                 python3-venv \
                 python3-dev
             ;;
+<<<<<<< ours
         ol|fedora|rhel|centos|rocky|almalinux)
             run_privileged dnf install -y \
+=======
+        fedora|rhel|centos|rocky|almalinux)
+            sudo dnf install -y \
+>>>>>>> theirs
                 ffmpeg \
                 libsndfile \
                 sox-devel \
@@ -138,7 +155,11 @@ install_system_deps() {
                 python3-devel
             ;;
         arch|manjaro)
+<<<<<<< ours
             run_privileged pacman -S --needed --noconfirm \
+=======
+            sudo pacman -S --needed --noconfirm \
+>>>>>>> theirs
                 ffmpeg \
                 libsndfile \
                 sox \
@@ -192,6 +213,7 @@ setup_python_env() {
     log_info "Setting up Python virtual environment..."
 
     # Check Python version
+<<<<<<< ours
     if ! check_command "$PYTHON_BIN"; then
         log_error "Python interpreter not found: $PYTHON_BIN"
         return 1
@@ -226,6 +248,11 @@ setup_python_env() {
         fi
     fi
 
+=======
+    PYTHON_VERSION=$(python3 --version 2>&1 | cut -d' ' -f2)
+    log_info "Python version: $PYTHON_VERSION"
+
+>>>>>>> theirs
     # Create venv
     if [[ -d "$VENV_DIR" ]]; then
         log_warn "Virtual environment already exists at $VENV_DIR"
@@ -239,7 +266,11 @@ setup_python_env() {
         fi
     fi
 
+<<<<<<< ours
     "$PYTHON_BIN" -m venv "$VENV_DIR"
+=======
+    python3 -m venv "$VENV_DIR"
+>>>>>>> theirs
     source "$VENV_DIR/bin/activate"
 
     # Upgrade pip
@@ -290,6 +321,7 @@ install_python_deps() {
 
     source "$VENV_DIR/bin/activate"
 
+<<<<<<< ours
     # AudioCraft 1.3 pins PyAV 11 and PyTorch 2.1, which conflict with this
     # project's newer PyTorch stack and require unavailable FFmpeg headers.
     pip install --only-binary=av 'av>=12.0.0,<13.0.0'
@@ -298,6 +330,13 @@ install_python_deps() {
     pip install -r "${PROJECT_DIR}/requirements.txt"
 
     pip install --no-deps 'xformers==0.0.36' 'audiocraft==1.3.0'
+=======
+    # Core requirements
+    pip install -r "${PROJECT_DIR}/requirements.txt"
+
+    # Install audiocraft from GitHub if not on PyPI with latest fixes
+    # pip install git+https://github.com/facebookresearch/audiocraft.git
+>>>>>>> theirs
 
     log_success "Python dependencies installed"
 }
