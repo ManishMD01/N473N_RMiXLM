@@ -211,7 +211,7 @@ print_summary() {
         echo "PHP GUI unavailable; install PHP 8.0+ to use it."
         echo ""
     fi
-    if [[ "$INSTALL_GRADIO" == true ]]; then
+    if gradio_installed; then
         echo "Gradio GUI (optional): source activate.sh && python src/5_gui.py"
     else
         echo "Gradio GUI not installed. Add anytime: ./setup_gui.sh --install-gradio"
