@@ -243,6 +243,22 @@ setup_python_env() {
             rm -rf "$VENV_DIR"
         else
             log_info "Using existing environment"
+            if [[ ! -x "${VENV_DIR}/bin/python" ]]; then
+                log_error "Existing virtual environment has no Python interpreter: ${VENV_DIR}/bin/python"
+                return 1
+            fi
+            local existing_version existing_major existing_minor
+            existing_version=$("${VENV_DIR}/bin/python" -c 'import sys; print("%d.%d.%d" % sys.version_info[:3])')
+            existing_major=$(echo "$existing_version" | cut -d. -f1)
+            existing_minor=$(echo "$existing_version" | cut -d. -f2)
+            if [[ $existing_major -lt 3 || ( $existing_major -eq 3 && $existing_minor -lt 10 ) ]]; then
+                log_error "Existing virtual environment uses Python ${existing_version}; Python 3.10+ is required. Re-run and choose Y to recreate it."
+                return 1
+            fi
+            if ! "${VENV_DIR}/bin/python" -m pip --version >/dev/null 2>&1; then
+                "${VENV_DIR}/bin/python" -m ensurepip --upgrade
+            fi
+            "${VENV_DIR}/bin/python" -m pip install --upgrade pip setuptools wheel
             return
         fi
     fi
@@ -251,7 +267,7 @@ setup_python_env() {
     source "$VENV_DIR/bin/activate"
 
     # Upgrade pip
-    pip install --upgrade pip setuptools wheel
+    "${VENV_DIR}/bin/python" -m pip install --upgrade pip setuptools wheel
 
     log_success "Virtual environment created at $VENV_DIR"
 }
