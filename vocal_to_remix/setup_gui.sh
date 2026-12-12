@@ -17,7 +17,7 @@
 # Options:
 #   --install-gradio  Also pip-install requirements-gui.txt into ../venv
 #                     (requires the core venv from ./setup.sh to exist)
-#   --start           Start the PHP built-in server after setup
+#   --start           Start PHP, or Gradio when PHP is unavailable
 #   --port N          Port for --start (default 8080)
 #   --skip-system     Don't install PHP via apt/dnf/pacman/brew (check only)
 #   --help            Show this help
@@ -41,6 +41,9 @@ log_error()   { echo -e "${RED}[ERROR]${NC} $*"; }
 
 show_help() { grep '^#' "${BASH_SOURCE[0]}" | cut -c4-; exit 0; }
 check_command() { command -v "$1" >/dev/null 2>&1; }
+gradio_installed() {
+    [[ -x "${VENV_DIR}/bin/python" ]] && "${VENV_DIR}/bin/python" -c 'import gradio' >/dev/null 2>&1
+}
 run_privileged() {
     if [[ $EUID -eq 0 ]]; then "$@"; else sudo "$@"; fi
 }
@@ -74,12 +77,12 @@ install_php() {
         return
     fi
     if [[ "$SKIP_SYSTEM" == true ]]; then
-        log_warn "PHP not found and --skip-system set; install PHP 8.0+ manually, then re-run."
+        log_warn "PHP not found and --skip-system set."
         return
     fi
     if [[ $EUID -ne 0 ]] && ! check_command sudo; then
-        if [[ "$INSTALL_GRADIO" == true && "$START_SERVER" != true ]]; then
-            log_warn "Cannot install PHP without root or sudo; continuing with the Gradio setup."
+        if [[ "$INSTALL_GRADIO" == true || "$START_SERVER" == true ]]; then
+            log_warn "Cannot install PHP without root or sudo; continuing with the available GUI setup."
             return
         fi
         log_error "Cannot install PHP: this shell is not root and sudo is unavailable."
@@ -228,7 +231,7 @@ main() {
         check_php
         lint_gui
         prepare_outputs
-    elif [[ "$INSTALL_GRADIO" == true ]]; then
+    elif [[ "$INSTALL_GRADIO" == true || "$START_SERVER" == true ]]; then
         log_warn "Skipping PHP GUI checks; PHP is not installed."
     else
         check_php
@@ -238,8 +241,16 @@ main() {
     print_summary
 
     if [[ "$START_SERVER" == true ]]; then
-        log_info "Starting PHP server on http://127.0.0.1:${PORT}/php_gui/ (Ctrl+C to stop)"
-        exec php -S "127.0.0.1:${PORT}" -t "${PROJECT_DIR}"
+        if check_command php; then
+            log_info "Starting PHP server on http://127.0.0.1:${PORT}/php_gui/ (Ctrl+C to stop)"
+            exec php -S "127.0.0.1:${PORT}" -t "${PROJECT_DIR}"
+        elif gradio_installed; then
+            log_info "PHP is unavailable; starting Gradio on http://127.0.0.1:${PORT}/ (Ctrl+C to stop)"
+            exec "${VENV_DIR}/bin/python" "${PROJECT_DIR}/src/5_gui.py" --server-port "$PORT"
+        else
+            log_error "Cannot start a GUI: install PHP 8.0+ or install Gradio with ./setup_gui.sh --install-gradio."
+            exit 1
+        fi
     fi
 }
 
