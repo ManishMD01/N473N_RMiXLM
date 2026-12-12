@@ -2,5 +2,8 @@ venv/
 __pycache__/
 *.py[cod]
 outputs/
-data/processed_archive/
+# NOTE: data/processed_archive/ is intentionally NOT ignored. Processed
+# raw files are moved there (out of data/raw_remixes/); ignoring it made
+# those moves invisible to git/sync, so the workspace kept showing the
+# already-processed files sitting in raw_remixes/.
 .tmp_*

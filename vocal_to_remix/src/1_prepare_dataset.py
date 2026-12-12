@@ -4,7 +4,8 @@ Data Preparation Script for Vocal-to-Remix Pipeline
 
 This script:
 1. Scans raw remix audio files
-2. Uses Demucs to separate vocals from instrumental
+2. Uses Demucs to separate the conditioning stem (vocals by default, or
+   drums/bass/other via --condition-stem) from the remaining stems
 3. Resamples to 32kHz (MusicGen native rate)
 4. Slices into 30-second synchronized chunks
 5. Saves chunks as compressed FLAC (lossless, much smaller than WAV)
@@ -58,15 +59,39 @@ FORMAT_OPTIONS: Dict[str, Tuple[str, str, Optional[str], bool]] = {
     "ogg": (".ogg", "OGG", "VORBIS", True),
 }
 
+# Conditioning stem extracted from each mix (htdemucs 4-stem output).
+# The conditioning audio becomes the model's input at inference time and
+# the remaining stems summed become the training target - exactly like
+# vocals/no_vocals, generalized:
+#   vocals - singing voice (default, original behaviour)
+#   drums  - drum kit stem (rhythm conditioning; chroma is weak for
+#            percussion, expect partial results - see README)
+#   bass   - bass stem (melodic/rhythmic, works well)
+#   other  - everything else: piano, guitar, synths, strings...
+#            (htdemucs has no dedicated piano stem - piano lands here)
+CONDITION_STEMS = ("vocals", "drums", "bass", "other")
+STEM_LABELS = {
+    "vocals": "vocal",
+    "drums": "drum groove",
+    "bass": "bassline",
+    "other": "melodic instrument",
+}
+
 
 @dataclass
 class AudioPair:
-    """Represents a paired vocal/remix audio chunk."""
+    """Represents a paired conditioning/remix audio chunk.
+
+    vocal_path/remix_path keep their historical field names for loader
+    compatibility; vocal_path is whatever conditioning stem was selected
+    (vocals by default, or drums/bass/other - see condition_stem).
+    """
     vocal_path: str
     remix_path: str
     duration: float
     description: str = "energetic electronic remix"
     source_file: str = ""  # raw file this chunk came from (now in the archive)
+    condition_stem: str = "vocals"
 
 
 def normalize_compression_level(level) -> float:
@@ -131,9 +156,16 @@ class AudioProcessor:
         return rms
 
     def is_silent(self, waveform: torch.Tensor) -> bool:
-        """Check if audio chunk is mostly silent based on RMS."""
+        """Check if a chunk has no usable conditioning content.
+
+        Uses the 90th-percentile frame RMS rather than the mean, so sparse
+        conditioning audio (verses with gaps, piano phrases, drum hits with
+        silence between them) is kept as long as it actually plays
+        somewhere in the chunk. Lower silence_threshold in the config for
+        sparse stems such as drums.
+        """
         rms = self.compute_rms(waveform)
-        return np.mean(rms) < self.silence_threshold
+        return float(np.percentile(rms, 90)) < self.silence_threshold
 
     def slice_chunks(self, vocal: torch.Tensor, remix: torch.Tensor) -> List[Tuple[torch.Tensor, torch.Tensor]]:
         """Slice vocal and remix into synchronized chunks."""
@@ -229,6 +261,37 @@ class DemucsSeparator:
 
         return vocals_path, no_vocals_path
 
+    def separate_stems(self, input_path: str, output_dir: Path) -> Dict[str, Path]:
+        """
+        Separate audio into all four htdemucs stems.
+        Returns {"drums": ..., "bass": ..., "other": ..., "vocals": ...}.
+        """
+        output_dir = Path(output_dir)
+        output_dir.mkdir(parents=True, exist_ok=True)
+
+        cmd = [
+            "python", "-m", "demucs.separate",
+            "-n", self.model,
+            "-d", self.device,
+            "-o", str(output_dir),
+            input_path
+        ]
+
+        result = subprocess.run(cmd, capture_output=True, text=True)
+        if result.returncode != 0:
+            raise RuntimeError(f"Demucs separation failed: {result.stderr}")
+
+        input_stem = Path(input_path).stem
+        stem_dir = output_dir / self.model / input_stem
+        stems = {name: stem_dir / f"{name}.wav" for name in CONDITION_STEMS}
+        missing = [name for name, path in stems.items() if not path.exists()]
+        if missing:
+            raise FileNotFoundError(
+                f"Demucs stem(s) not found under {stem_dir}: {missing} "
+                f"(model '{self.model}' must be a 4-stem model like htdemucs)")
+
+        return stems
+
 
 def generate_description_from_filename(filename: str) -> str:
     """Generate a basic description from filename. Can be enhanced with tagging models."""
@@ -323,7 +386,8 @@ def next_pair_index(processed_dir: Path, existing_pairs: List[Dict]) -> int:
 def prepare_dataset(config_path: str, archive: Optional[bool] = None,
                     archive_dir_override: Optional[str] = None,
                     format_override: Optional[str] = None,
-                    compression_override: Optional[float] = None):
+                    compression_override: Optional[float] = None,
+                    condition_stem_override: Optional[str] = None):
     """Main dataset preparation pipeline (incremental)."""
     import yaml
 
@@ -344,6 +408,13 @@ def prepare_dataset(config_path: str, archive: Optional[bool] = None,
                 f"Archive folder ({archive_dir}) must not be inside the raw "
                 f"folder ({raw_dir}), otherwise archived files would be "
                 "scanned and processed again.")
+
+    condition_stem = str(condition_stem_override or config.get('condition_stem', 'vocals')).lower()
+    if condition_stem not in CONDITION_STEMS:
+        raise ValueError(
+            f"Unsupported condition_stem '{condition_stem}'. "
+            f"Choose one of: {', '.join(CONDITION_STEMS)} "
+            "(note: htdemucs has no piano stem - piano/guitar/synths are in 'other')")
 
     target_sr = config['sample_rate']
     processor = AudioProcessor(
@@ -389,7 +460,8 @@ def prepare_dataset(config_path: str, archive: Optional[bool] = None,
 
     print(f"Found {len(audio_files)} new audio file(s) to process "
           f"(format={processor.processed_format}, compression_level={processor.compression_level}, "
-          f"move_to_archive={move_to_archive})")
+          f"condition_stem={condition_stem}, move_to_archive={move_to_archive}, "
+          f"archive_dir={archive_dir})")
 
     new_train_pairs: List[AudioPair] = []
     new_val_pairs: List[AudioPair] = []
@@ -400,23 +472,42 @@ def prepare_dataset(config_path: str, archive: Optional[bool] = None,
 
             chunks_saved = 0
             with tempfile.TemporaryDirectory() as tmpdir:
-                vocals_path, no_vocals_path = separator.separate(str(audio_file), Path(tmpdir))
+                if condition_stem == "vocals":
+                    # Original behaviour: 2-stem separation (faster).
+                    vocals_path, no_vocals_path = separator.separate(str(audio_file), Path(tmpdir))
+                    stem_paths = {"vocals": vocals_path}
+                    target_paths = [no_vocals_path]
+                else:
+                    # Generalized: 4-stem separation, conditioning = chosen
+                    # stem, target = sum of the remaining stems.
+                    all_stems = separator.separate_stems(str(audio_file), Path(tmpdir))
+                    stem_paths = {condition_stem: all_stems[condition_stem]}
+                    target_paths = [p for name, p in all_stems.items() if name != condition_stem]
 
-                vocal_wave, vocal_sr = processor.load_audio(str(vocals_path))
-                remix_wave, remix_sr = processor.load_audio(str(no_vocals_path))
+                def load_processed(path: Path) -> torch.Tensor:
+                    wave, wave_sr = processor.load_audio(str(path))
+                    wave = processor.resample(wave, wave_sr)
+                    return processor.to_mono(wave)
 
-                vocal_wave = processor.resample(vocal_wave, vocal_sr)
-                remix_wave = processor.resample(remix_wave, remix_sr)
+                vocal_wave = load_processed(next(iter(stem_paths.values())))
+                stem_waves = [load_processed(p) for p in target_paths]
 
-                vocal_wave = processor.to_mono(vocal_wave)
-                remix_wave = processor.to_mono(remix_wave)
-
-                min_len = min(vocal_wave.shape[-1], remix_wave.shape[-1])
+                min_len = min([vocal_wave.shape[-1]] + [w.shape[-1] for w in stem_waves])
                 vocal_wave = vocal_wave[:, :min_len]
-                remix_wave = remix_wave[:, :min_len]
+                stem_waves = [w[:, :min_len] for w in stem_waves]
+
+                if len(stem_waves) == 1:
+                    remix_wave = stem_waves[0]
+                else:
+                    remix_wave = stem_waves[0]
+                    for extra in stem_waves[1:]:
+                        remix_wave = remix_wave + extra
+                    remix_wave = remix_wave.clamp(-1.0, 1.0)
 
                 chunks = processor.slice_chunks(vocal_wave, remix_wave)
                 description = generate_description_from_filename(audio_file.name)
+                if condition_stem != "vocals":
+                    description = f"{STEM_LABELS[condition_stem]} {description}"
 
                 for vocal_chunk, remix_chunk in chunks:
                     pair_id = f"pair_{pair_counter:04d}"
@@ -433,6 +524,7 @@ def prepare_dataset(config_path: str, archive: Optional[bool] = None,
                         duration=duration,
                         description=description,
                         source_file=audio_file.name,
+                        condition_stem=condition_stem,
                     )
                     if split_rng.random() < val_ratio:
                         new_val_pairs.append(pair)
@@ -443,8 +535,21 @@ def prepare_dataset(config_path: str, archive: Optional[bool] = None,
 
             if chunks_saved > 0:
                 if move_to_archive:
-                    archived = archive_processed_file(audio_file, archive_dir)
-                    print(f"Created {chunks_saved} chunk pair(s); archived raw file -> {archived}")
+                    try:
+                        archived = archive_processed_file(audio_file, archive_dir)
+                    except Exception as arch_err:
+                        # Chunks ARE saved; only the move failed. Report it
+                        # loudly (not as a processing error) so the user can
+                        # move the file manually and avoid re-processing.
+                        print(f"WARNING: saved {chunks_saved} chunk pair(s) for "
+                              f"{audio_file.name} but archiving FAILED: {arch_err}. "
+                              f"Raw file left in {audio_file}; move it to "
+                              f"{archive_dir} manually to avoid re-processing.")
+                    else:
+                        if audio_file.exists():
+                            print(f"WARNING: archive reported success but the raw "
+                                  f"file still exists: {audio_file}")
+                        print(f"Created {chunks_saved} chunk pair(s); archived raw file -> {archived}")
                 else:
                     print(f"Created {chunks_saved} chunk pair(s); --no-archive set, "
                           "raw file left in place (it WILL be re-processed next run)")
@@ -513,10 +618,14 @@ if __name__ == "__main__":
                         help="Processed chunk format: flac (lossless, default), wav, ogg (lossy)")
     parser.add_argument("--compression-level", type=float, default=None,
                         help="Compression level 0.0-1.0 (or FLAC 0-8); default from config")
+    parser.add_argument("--condition-stem", type=str, default=None, choices=list(CONDITION_STEMS),
+                        help="Conditioning stem to extract: vocals (default), drums, bass, "
+                             "other (piano/guitar/synths). Target = remaining stems summed.")
     args = parser.parse_args()
 
     prepare_dataset(args.config,
                     archive=False if args.no_archive else None,
                     archive_dir_override=args.archive_dir,
                     format_override=args.format,
-                    compression_override=args.compression_level)
+                    compression_override=args.compression_level,
+                    condition_stem_override=args.condition_stem)

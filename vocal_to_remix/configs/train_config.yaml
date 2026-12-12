@@ -9,7 +9,20 @@ chunk_duration: 30.0
 min_chunk_duration: 10.0
 
 # RMS energy threshold for silence detection (0.0-1.0)
+# Judged on the 90th-percentile frame RMS, so sparse stems keep their
+# loud passages. For drums (sparse hits) use a lower value, e.g. 0.002.
 silence_threshold: 0.01
+
+# Conditioning stem extracted from each mix by Demucs (htdemucs):
+#   vocals - singing voice (default)
+#   drums  - drum kit (rhythm conditioning; melody conditioning is weak
+#            for percussion, expect partial results)
+#   bass   - bass stem (melodic/rhythmic - works well)
+#   other  - piano/guitar/synths/strings (htdemucs has no piano stem)
+# Training target = the remaining stems summed. Override per run with
+# --condition-stem. You can mix stems across runs in one dataset;
+# each manifest row records its condition_stem.
+condition_stem: "vocals"
 
 # Processed chunk storage format (written by 1_prepare_dataset.py)
 #   flac - lossless FLAC (PCM_16), ~35-45% smaller than WAV, fast

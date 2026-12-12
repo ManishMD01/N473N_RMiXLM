@@ -241,6 +241,32 @@ checkpoint_dir: "checkpoints"
 | LoRA (rank=8), batch=1, grad_accum=8, bf16 | ~12GB | Works on 16GB cards |
 | Full fine-tune, batch=1 | ~28GB+ | Requires 40GB+ (A100/H100) |
 
+## Training on Instruments (piano, bass, drums, ...)
+
+The conditioning input doesn't have to be vocals. `1_prepare_dataset.py`
+takes a `--condition-stem` (Demucs `htdemucs` stems); the training target
+is always the remaining stems summed:
+
+```bash
+python src/1_prepare_dataset.py --condition-stem drums   # also: bass, other
+# or set condition_stem in configs/train_config.yaml
+```
+
+| Conditioning | Works? | Notes |
+|---|---|---|
+| Piano / keys, guitar, synths | ✅ Yes | Use stem `other` (htdemucs has no piano stem). Melodic content matches MusicGen's chroma/melody conditioning. |
+| Bass lines/loops | ✅ Yes | Stem `bass`. Melodic + rhythmic, transfers well. Lower `silence_threshold` if bass is sparse. |
+| Drum **loops** | ⚠️ Partially | Stem `drums`. Chroma carries pitch, not rhythm/timbre, so expect loose groove following. Lower `silence_threshold` (e.g. 0.002) — hits are sparse. |
+| One-shot samples (single kick/hat/pluck) | ❌ Not directly | A <1s hit has no melody/context. First sequence one-shots into a bar/loop pattern at your target BPM (e.g. kick on every beat), or use loop packs. |
+
+Tips: you can mix stems in one dataset across runs (each manifest row
+records `condition_stem`, and the prompt is prefixed, e.g. "drum groove
+electronic remix…" / "bassline electronic remix…"). Good paired sources:
+MusDB18 / Demucs stems from your own mixes, Slakh2100 (synthetic
+multitracks with piano/bass/drums stems), MAESTRO (piano), Freesound loops.
+At inference the GUI/CLI conditioning file simply becomes your
+piano/bass/drum-loop recording instead of a vocal.
+
 ## Prompt Engineering Tips
 
 Effective prompts for MusicGen:
