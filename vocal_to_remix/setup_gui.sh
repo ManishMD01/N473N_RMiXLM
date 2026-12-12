@@ -77,13 +77,22 @@ install_php() {
         log_warn "PHP not found and --skip-system set; install PHP 8.0+ manually, then re-run."
         return
     fi
+    if [[ $EUID -ne 0 ]] && ! check_command sudo; then
+        if [[ "$INSTALL_GRADIO" == true && "$START_SERVER" != true ]]; then
+            log_warn "Cannot install PHP without root or sudo; continuing with the Gradio setup."
+            return
+        fi
+        log_error "Cannot install PHP: this shell is not root and sudo is unavailable."
+        log_error "Ask an administrator to install PHP 8.0+ (including php-cli and php-mbstring), then re-run."
+        exit 1
+    fi
 
     log_info "Installing PHP..."
     case $OS in
-        ubuntu|debian|pop|linuxmint|ol)
+        ubuntu|debian|pop|linuxmint)
             run_privileged apt-get update
             run_privileged apt-get install -y php-cli php-mbstring ;;
-        fedora|rhel|centos|rocky|almalinux)
+        ol|fedora|rhel|centos|rocky|almalinux)
             run_privileged dnf install -y php-cli php-mbstring ;;
         arch|manjaro)
             run_privileged pacman -S --needed --noconfirm php ;;
@@ -190,10 +199,15 @@ print_summary() {
     echo -e "${GREEN}GUI Setup Complete!${NC} (core LLM untouched)"
     echo "============================================================================="
     echo ""
-    echo "Start the PHP GUI:"
-    echo "  php -S 127.0.0.1:${PORT} -t ${PROJECT_DIR}"
-    echo "  -> open http://127.0.0.1:${PORT}/php_gui/"
-    echo ""
+    if check_command php; then
+        echo "Start the PHP GUI:"
+        echo "  php -S 127.0.0.1:${PORT} -t ${PROJECT_DIR}"
+        echo "  -> open http://127.0.0.1:${PORT}/php_gui/"
+        echo ""
+    else
+        echo "PHP GUI unavailable; install PHP 8.0+ to use it."
+        echo ""
+    fi
     if [[ "$INSTALL_GRADIO" == true ]]; then
         echo "Gradio GUI (optional): source activate.sh && python src/5_gui.py"
     else
@@ -210,9 +224,15 @@ main() {
 
     detect_os
     install_php
-    check_php
-    lint_gui
-    prepare_outputs
+    if check_command php; then
+        check_php
+        lint_gui
+        prepare_outputs
+    elif [[ "$INSTALL_GRADIO" == true ]]; then
+        log_warn "Skipping PHP GUI checks; PHP is not installed."
+    else
+        check_php
+    fi
     check_core
     install_gradio
     print_summary
