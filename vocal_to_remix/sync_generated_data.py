@@ -29,21 +29,33 @@ def git(repo_root: Path, *args: str, check: bool = True) -> subprocess.Completed
     return result
 
 
-def check_startup(repo_root: Path, pathspec: str) -> Tuple[str, str]:
-    branch = git(repo_root, "branch", "--show-current").stdout.strip()
-    if not branch:
-        raise RuntimeError("Run this script from a checked-out branch, not detached HEAD.")
+def fetch_and_check_upstream(repo_root: Path) -> Tuple[str, int]:
     try:
         upstream = git(repo_root, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}").stdout.strip()
     except RuntimeError as error:
         raise RuntimeError("This branch needs an upstream remote before syncing (for example: git push -u origin <branch>).") from error
 
+    fetched = git(repo_root, "fetch", "--quiet", check=False)
+    if fetched.returncode:
+        detail = fetched.stderr.strip() or fetched.stdout.strip()
+        raise RuntimeError(f"Could not fetch the latest {upstream}: {detail or 'git fetch failed'}")
+
     counts = git(repo_root, "rev-list", "--left-right", "--count", f"{upstream}...HEAD").stdout.split()
     behind, ahead = (int(value) for value in counts)
     if behind:
         raise RuntimeError(
-            f"Local branch is {behind} commit(s) behind {upstream}. Synchronize it before starting this script."
+            f"Local branch is {behind} commit(s) behind {upstream} after fetching. "
+            "Synchronize it with the upstream before syncing generated data."
         )
+    return upstream, ahead
+
+
+def check_startup(repo_root: Path, pathspec: str) -> Tuple[str, str]:
+    branch = git(repo_root, "branch", "--show-current").stdout.strip()
+    if not branch:
+        raise RuntimeError("Run this script from a checked-out branch, not detached HEAD.")
+
+    upstream, ahead = fetch_and_check_upstream(repo_root)
     if ahead:
         unpushed_paths = git(repo_root, "diff", "--name-only", f"{upstream}..HEAD").stdout.splitlines()
         helper_path = Path(__file__).resolve().relative_to(repo_root).as_posix()
@@ -56,13 +68,6 @@ def check_startup(repo_root: Path, pathspec: str) -> Tuple[str, str]:
     return branch, git(repo_root, "rev-parse", "HEAD").stdout.strip()
 
 
-def has_staged_changes(repo_root: Path) -> bool:
-    result = git(repo_root, "diff", "--cached", "--quiet", check=False)
-    if result.returncode not in (0, 1):
-        raise RuntimeError(result.stderr.strip() or "Could not inspect the Git index.")
-    return result.returncode == 1
-
-
 def sync_once(repo_root: Path, pathspec: str, expected_head: str) -> Tuple[str, bool]:
     current_head = git(repo_root, "rev-parse", "HEAD").stdout.strip()
     if current_head != expected_head:
@@ -71,10 +76,6 @@ def sync_once(repo_root: Path, pathspec: str, expected_head: str) -> Tuple[str, 
     changes = git(repo_root, "status", "--porcelain", "--untracked-files=all", "--", pathspec).stdout
     if not changes:
         print("No generated-data changes.", flush=True)
-        return expected_head, False
-
-    if has_staged_changes(repo_root):
-        print("Git index already contains staged changes; skipping this cycle.", flush=True)
         return expected_head, False
 
     if not DATA_DIR.is_dir():
@@ -92,12 +93,13 @@ def sync_once(repo_root: Path, pathspec: str, expected_head: str) -> Tuple[str, 
         return expected_head, False
 
     git(repo_root, "add", "-A", "--", pathspec)
-    staged_paths = git(repo_root, "diff", "--cached", "--name-only").stdout.splitlines()
+    staged_paths = git(repo_root, "diff", "--cached", "--name-only", "--", pathspec).stdout.splitlines()
     if any(path != pathspec and not path.startswith(pathspec + "/") for path in staged_paths):
-        raise RuntimeError("Unexpected staged path detected; refusing to commit.")
+        raise RuntimeError("Unexpected generated-data path detected; refusing to commit.")
 
+    fetch_and_check_upstream(repo_root)
     message = "data: sync generated training pairs " + datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-    git(repo_root, "commit", "-m", message)
+    git(repo_root, "commit", "--only", "-m", message, "--", pathspec)
     expected_head = git(repo_root, "rev-parse", "HEAD").stdout.strip()
     print(f"Committed generated data: {expected_head[:12]}", flush=True)
     return expected_head, True

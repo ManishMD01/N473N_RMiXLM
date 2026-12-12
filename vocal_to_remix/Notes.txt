@@ -1,0 +1,4 @@
+source venv/bin/activate
+python -m pip install imageio-ffmpeg
+ln -sf "$(python -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')" "$VIRTUAL_ENV/bin/ffmpeg"
+ffmpeg -version
