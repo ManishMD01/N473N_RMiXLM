@@ -79,6 +79,11 @@ def load_model(config: Dict, device: str) -> MusicGen:
     logger = logging.getLogger(__name__)
     
     logger.info(f"Loading model: {config['model_name']}")
+    if device == 'cpu':
+        from audiocraft.modules import transformer as transformer_module
+        transformer_module.set_efficient_attention_backend('torch')
+        transformer_module._verify_xformers_memory_efficient_compat = lambda: None
+
     model = MusicGen.get_pretrained(config['model_name'], device=device)
     
     model.lm.eval()
