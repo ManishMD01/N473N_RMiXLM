@@ -13,6 +13,7 @@ import logging
 from pathlib import Path
 from typing import Dict, Optional, Tuple
 from dataclasses import dataclass
+from importlib import import_module
 
 import torch
 import torch.nn as nn
@@ -25,7 +26,10 @@ from audiocraft.models import MusicGen
 from audiocraft.models.loaders import load_compression_model
 from audiocraft.modules.conditioners import ConditioningAttributes
 
-from src.dataset_loader import VocalRemixDataset, MusicGenCollator, create_dataloaders
+_dataset_loader = import_module("src.2_dataset_loader")
+VocalRemixDataset = _dataset_loader.VocalRemixDataset
+MusicGenCollator = _dataset_loader.MusicGenCollator
+create_dataloaders = _dataset_loader.create_dataloaders
 
 
 @dataclass
