@@ -26,7 +26,7 @@ from audiocraft.models import MusicGen
 from audiocraft.models.loaders import load_compression_model
 from audiocraft.modules.conditioners import ConditioningAttributes
 
-_dataset_loader = import_module("src.2_dataset_loader")
+_dataset_loader = import_module("2_dataset_loader")
 VocalRemixDataset = _dataset_loader.VocalRemixDataset
 MusicGenCollator = _dataset_loader.MusicGenCollator
 create_dataloaders = _dataset_loader.create_dataloaders
