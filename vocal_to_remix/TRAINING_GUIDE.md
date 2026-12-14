@@ -219,7 +219,7 @@ To commit and push checkpoint files automatically while training, start the
 watcher in a separate terminal first:
 
 ```bash
-python sync_checkpoints.py
+python3 sync_checkpoints.py
 ```
 
 Then run training in another terminal from `vocal_to_remix/`:
