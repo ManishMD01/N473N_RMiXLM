@@ -215,10 +215,37 @@ device: "cuda"                           # Auto-detected if not set
 
 ### 4.1 Basic Training Run
 
+To commit and push checkpoint files automatically while training, start the
+watcher in a separate terminal first:
+
+```bash
+python sync_checkpoints.py
+```
+
+Then run training in another terminal from `vocal_to_remix/`:
+
 ```bash
 # Start training (logs to console + checkpoints/training.log)
 python src/3_train.py --config configs/train_config.yaml
 ```
+
+The watcher checks every 30 seconds, waits until checkpoint files stop changing,
+and commits/pushes only `checkpoints/*.pt`. Stop it with Ctrl+C after training.
+Use `python sync_checkpoints.py --once` to check and push one time. Checkpoints
+over 95 MiB must be configured with Git LFS before they can be synced; from the
+repository root, for example:
+
+```bash
+git lfs install
+git lfs track "vocal_to_remix/checkpoints/*.pt"
+git add .gitattributes
+git commit -m "chore: track model checkpoints with Git LFS"
+git push
+```
+
+Git LFS has separate storage and bandwidth quotas. If a normal GitHub push
+rejects a checkpoint for exceeding its file-size limit, configure LFS before
+training or adding that checkpoint.
 
 ### 4.2 Resume from Checkpoint
 
